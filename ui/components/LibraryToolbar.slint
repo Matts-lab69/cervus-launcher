@@ -1,0 +1,24 @@
+import { HorizontalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { IconButton } from "IconButton.slint";
+import { StyledSelector } from "StyledSelector.slint";
+
+export component LibraryToolbar inherits HorizontalBox {
+    in property <int> count: 0;
+    in-out property <int> sort-index: 0;
+    in-out property <bool> list-view: false;
+    in-out property <int> card-size: 1;
+    callback sort-changed(int);
+    callback view-changed(bool);
+    callback card-size-changed(int);
+    height: 40px; spacing: 8px; padding: 0px;
+    Text { text: "" + root.count; color: Theme.secondary; vertical-alignment: center; }
+    Rectangle { horizontal-stretch: 1; }
+    StyledSelector { accessible-name: Texts.sort-order; model: [Texts.name, Texts.last-played, Texts.playtime, Texts.added]; current-index <=> root.sort-index; selected => { root.sort-changed(root.sort-index); } }
+    IconButton { icon-name: "grid"; checkable: true; accessible-name: Texts.grid-view; selected: !root.list-view; clicked => { root.list-view = false; root.view-changed(false); } }
+    IconButton { icon-name: "list"; checkable: true; accessible-name: Texts.list-view; selected: root.list-view; clicked => { root.list-view = true; root.view-changed(true); } }
+    IconButton { icon-name: "all-games"; checkable: true; accessible-name: Texts.card-small; selected: root.card-size == 0; clicked => { root.card-size = 0; root.card-size-changed(0); } }
+    IconButton { icon-name: "grid"; checkable: true; accessible-name: Texts.card-medium; selected: root.card-size == 1; clicked => { root.card-size = 1; root.card-size-changed(1); } }
+    IconButton { icon-name: "list"; checkable: true; accessible-name: Texts.card-large; selected: root.card-size == 2; clicked => { root.card-size = 2; root.card-size-changed(2); } }
+}

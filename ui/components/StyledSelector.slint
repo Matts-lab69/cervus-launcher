@@ -1,0 +1,89 @@
+import { Theme } from "../theme.slint";
+import { StyledButton } from "StyledButton.slint";
+import { VerticalBox, ScrollView } from "std-widgets.slint";
+
+export component StyledSelector inherits FocusScope {
+    in property <[string]> model;
+    in property <string> accessible-name: "";
+    in property <bool> open-upwards: false;
+    in-out property <int> current-index: 0;
+    callback selected();
+    out property <bool> is-open: choices.is-open;
+    preferred-height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    accessible-role: combobox;
+    accessible-label: root.accessible-name;
+    accessible-action-default => { root.focus(); if root.is-open { root.close-popup(); } else { root.show-popup(); } }
+    preferred-width: current-label.preferred-width + 42px;
+    min-width: current-label.preferred-width + 42px;
+    property <string> current-text: root.model.length > root.current-index && root.current-index >= 0 ? root.model[root.current-index] : "";
+    property <int> draft-index: 0;
+    property <bool> pressed-while-open: false;
+
+    function close-popup() { choices.close(); }
+    function show-popup() { root.draft-index = root.current-index; choices.show(); }
+    function commit-choice() { root.current-index = root.draft-index; root.selected(); root.focus(); root.close-popup(); }
+    changed is-open => { if !root.is-open { root.draft-index = root.current-index; } }
+
+    Rectangle {
+        background: Theme.input; border-width: root.has-focus ? 2px : 1px;
+        border-color: root.has-focus ? Theme.accent : Theme.border; border-radius: Theme.radius-small;
+        current-label := Text { x: 10px; width: parent.width - 42px; height: parent.height; text: root.current-text; color: Theme.text; vertical-alignment: center; }
+        Text { x: parent.width - 30px; width: 20px; height: parent.height; text: root.is-open ? "⌃" : "⌄"; color: Theme.text; vertical-alignment: center; horizontal-alignment: center; }
+        TouchArea {
+            pointer-event(event) => { if event.kind == PointerEventKind.down { root.pressed-while-open = root.is-open; } }
+            clicked => { root.focus(); if root.pressed-while-open { root.close-popup(); } else { root.show-popup(); } }
+        }
+    }
+    choices := PopupWindow {
+        y: root.open-upwards ? -self.height : root.height;
+        width: root.width;
+        height: min(root.model.length * 40px + max(0, root.model.length - 1) * 2px + 2px, 212px);
+        close-policy: close-on-click-outside;
+        forward-focus: popup-focus;
+        popup-focus := FocusScope {
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape { root.focus(); root.close-popup(); accept }
+                else if event.text == Key.Tab { root.focus(); root.close-popup(); reject }
+                else { reject }
+            }
+            key-pressed(event) => {
+                if event.text == Key.DownArrow { root.draft-index = min(root.draft-index + 1, root.model.length - 1); accept }
+                else if event.text == Key.UpArrow { root.draft-index = max(root.draft-index - 1, 0); accept }
+                else if event.text == Key.Return || event.text == Key.Space { root.commit-choice(); accept }
+                else { reject }
+            }
+            Rectangle {
+                width: parent.width; height: parent.height; clip: true;
+                background: Theme.surface; border-width: 1px; border-color: Theme.border;
+                border-radius: Theme.radius-small;
+                ScrollView {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                    content-width: max(0px, self.visible-width - 12px);
+                    VerticalBox {
+                        width: parent.width; padding: 0px; spacing: 2px;
+                        for option[i] in root.model: StyledButton {
+                            text: option; selected: i == root.draft-index; horizontal-stretch: 1;
+                            clicked => { root.draft-index = i; root.commit-choice(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    key-pressed(event) => {
+        if event.text == Key.DownArrow {
+            if !root.is-open { root.show-popup(); }
+            root.draft-index = min(root.draft-index + 1, root.model.length - 1); accept
+        } else if event.text == Key.UpArrow {
+            if !root.is-open { root.show-popup(); }
+            root.draft-index = max(root.draft-index - 1, 0); accept
+        } else if event.text == Key.Return || event.text == Key.Space {
+            if root.is-open { root.commit-choice(); } else { root.show-popup(); } accept
+        } else if event.text == Key.Escape { root.focus(); root.close-popup(); accept }
+        else { reject }
+    }
+}

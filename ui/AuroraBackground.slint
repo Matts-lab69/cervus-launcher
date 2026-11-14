@@ -1,0 +1,17 @@
+import { Theme } from "theme.slint";
+
+export component AuroraBackground inherits Rectangle {
+    background: Theme.background;
+    if !Theme.reduced-effects: Rectangle {
+        width: parent.width; height: parent.height;
+        background: @radial-gradient(circle 440px at 180px 60px, Theme.aurora-primary 0%, Theme.aurora-shadow 32%, transparent 72%);
+    }
+    if !Theme.reduced-effects: Rectangle {
+        width: parent.width; height: parent.height;
+        background: @radial-gradient(circle 520px at 880px 540px, Theme.aurora-highlight 0%, Theme.aurora-secondary 34%, transparent 74%);
+    }
+    if !Theme.reduced-effects: Rectangle {
+        width: parent.width; height: parent.height;
+        background: @radial-gradient(circle 360px at 520px 300px, Theme.aurora-shadow 0%, transparent 72%);
+    }
+}

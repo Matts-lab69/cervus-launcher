@@ -1,0 +1,97 @@
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { VerticalBox } from "std-widgets.slint";
+import { Icon } from "../icons.slint";
+
+export component GameCard inherits Rectangle {
+    in property <string> name;
+    in property <string> initial;
+    in property <color> tint;
+    in property <image> cover;
+    property <bool> has-cover: root.cover.width > 0 && root.cover.height > 0;
+    in property <string> playtime;
+    in property <bool> favorite;
+    in property <bool> running;
+    in property <bool> missing;
+    in property <string> error;
+    in property <bool> selected;
+    in property <bool> list-view;
+    in property <int> card-size: 0;
+    callback clicked();
+    callback activated();
+    callback favorite-requested();
+    property <length> cover-width: root.card-size == 0 ? 144px : root.card-size == 1 ? 176px : 208px;
+    property <bool> pulse-on: false;
+    property <bool> has-status: root.missing || root.error != "";
+    running-pulse := Timer { interval: 700ms; running: root.running && !Theme.reduced-effects; triggered => { root.pulse-on = !root.pulse-on; } }
+    border-radius: Theme.radius-card;
+    clip: true;
+    background: root.selected || pointer.has-hover ? Theme.accent-soft : Theme.surface;
+    accessible-role: button;
+    accessible-label: root.name;
+    VerticalBox {
+        padding: 0px; spacing: 0px;
+        Rectangle {
+            width: root.list-view ? parent.width : root.cover-width; height: root.list-view ? 0px : root.cover-width * 1.5;
+            background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-card; clip: true;
+            if root.has-cover: Image { width: parent.width; height: parent.height; source: root.cover; image-fit: contain; }
+            if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 2.5rem; horizontal-alignment: center; vertical-alignment: center; }
+            if root.selected || pointer.has-hover: Rectangle { width: parent.width; height: parent.height; background: Theme.accent.with-alpha(root.selected ? 0.12 : 0.08); }
+            Rectangle { y: parent.height - (root.has-status ? 68px : 48px); width: parent.width; height: root.has-status ? 68px : 48px; background: Theme.scrim; }
+            if root.running: Rectangle { x: 8px; y: 8px; width: 8px; height: 8px; border-radius: 4px; opacity: Theme.reduced-effects ? 1 : (root.pulse-on ? 0.65 : 1); background: Theme.success; Tooltip { text: @markdown("\{Texts.running}"); } }
+            if root.missing: Rectangle {
+                x: 8px; y: root.running ? 24px : 8px; width: 28px; height: 28px;
+                background: Theme.surface; border-radius: Theme.radius-small;
+                Icon { x: 4px; y: 4px; name: "warning"; size: 20px; icon-color: Theme.warning; }
+                Tooltip { text: @markdown("\{Texts.file-missing}"); }
+            }
+            Text { x: 8px; y: parent.height - (root.has-status ? 63px : 43px); width: parent.width - 16px; text: root.name; color: Theme.cover; font-weight: 700; overflow: elide; }
+            Text { x: 8px; y: parent.height - (root.has-status ? 42px : 22px); width: parent.width - 16px; text: root.playtime; color: Theme.cover-muted; font-size: 0.75rem; overflow: elide; }
+            if root.has-status: Text { x: 8px; y: parent.height - 21px; width: parent.width - 16px; text: root.missing ? Texts.file-missing : root.error; color: Theme.cover; font-size: 0.75rem; overflow: elide; }
+        }
+        if root.list-view: Text { text: root.name + " · " + root.playtime; color: Theme.text; font-weight: 700; overflow: elide; }
+        if root.list-view && root.missing: Text { text: Texts.file-missing; color: Theme.warning; font-size: 0.75rem; overflow: elide; }
+        if root.list-view && !root.missing && root.error != "": Text { text: root.error; color: Theme.error; font-size: 0.75rem; overflow: elide; }
+    }
+    focus-scope := FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " { root.clicked(); root.activated(); accept }
+            else if event.text == Key.Return { root.clicked(); root.activated(); accept }
+            else { reject }
+        }
+    }
+    Rectangle { x: 0px; y: 0px; width: 3px; height: parent.height; background: Theme.accent; visible: root.selected || focus-scope.has-focus; }
+    pointer := TouchArea { x: 0px; y: 0px; width: parent.width; height: parent.height; clicked => { focus-scope.focus(); root.clicked(); } }
+    favorite-focus := FocusScope {
+        x: parent.width - 48px; y: 8px; width: 40px; height: 40px;
+        accessible-role: button;
+        accessible-label: root.favorite ? Texts.unfavorite : Texts.favorite;
+        accessible-checkable: true;
+        accessible-checked: root.favorite;
+        Rectangle {
+            width: parent.width; height: parent.height; border-radius: 20px;
+            border-width: 1px;
+            border-color: parent.has-focus ? Theme.accent : area.has-hover ? Theme.accent : Theme.accent-outline;
+            background: area.pressed ? Theme.button-pressed : root.favorite ? Theme.accent-soft : Theme.surface-glass;
+            if area.has-hover || parent.has-focus: Rectangle {
+                width: parent.width; height: parent.height; border-radius: 20px;
+                background: Theme.accent-glow;
+            }
+            Icon {
+                name: root.favorite ? "star-filled" : "star"; size: 20px;
+                icon-color: root.favorite ? Theme.accent : Theme.text;
+                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            }
+            area := TouchArea { clicked => { favorite-focus.focus(); root.favorite-requested(); } }
+            Tooltip { text: @markdown("\{root.favorite ? Texts.unfavorite : Texts.favorite}"); }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space { root.favorite-requested(); accept }
+            else { reject }
+        }
+        accessible-action-default => { root.favorite-requested(); }
+    }
+    accessible-action-default => { root.clicked(); root.activated(); }
+}

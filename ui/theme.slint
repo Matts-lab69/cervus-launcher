@@ -1,0 +1,200 @@
+import { Palette as SystemPalette } from "std-widgets.slint";
+
+export global Theme {
+    out property <[string]> accent-presets: ["#e5484d", "#f06b5b", "#d99a2b", "#79a84a", "#35a889", "#329bb5", "#547bd1", "#9270c8"];
+    out property <[color]> accent-preset-colors: [#e5484d, #f06b5b, #d99a2b, #79a84a, #35a889, #329bb5, #547bd1, #9270c8];
+    pure function linear-channel(channel: int) -> float {
+        let value = channel / 255.0;
+        value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+    }
+    pure function luminance(value: color) -> float {
+        0.2126 * self.linear-channel(value.red) + 0.7152 * self.linear-channel(value.green) + 0.0722 * self.linear-channel(value.blue)
+    }
+    pure function contrast(first: color, second: color) -> float {
+        let a = self.luminance(first);
+        let b = self.luminance(second);
+        (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+    pure function neutral-focus-contrast(value: color) -> float {
+        min(min(self.contrast(value, self.input), self.contrast(value, self.button)),
+            min(self.contrast(value, self.button-hover), self.contrast(value, self.button-pressed)))
+    }
+    pure function focus-tone() -> color {
+        let accent = self.resolved-accent.with-alpha(1.0);
+        let darker = accent.mix(#000000, 0.4);
+        let lighter = accent.mix(#ffffff, 0.4);
+        self.neutral-focus-contrast(accent) >= 3.0 ? accent
+            : self.neutral-focus-contrast(darker) >= 3.0 ? darker
+            : self.neutral-focus-contrast(lighter) >= 3.0 ? lighter : accent.mix(#ffffff, 0.16)
+    }
+    pure function colored-focus(value: color) -> color {
+        let darker = value.with-alpha(1.0).mix(#000000, 0.16);
+        let lighter = value.with-alpha(1.0).mix(#ffffff, 0.16);
+        self.contrast(darker, value) >= self.contrast(lighter, value) ? darker : lighter
+    }
+    public pure function foreground-on(value: color) -> color {
+        let l = self.luminance(value);
+        (1.05 / (l + 0.05)) >= ((l + 0.05) / 0.05) ? #ffffff : #000000
+    }
+    public pure function accent-fill(hovered: bool, pressed: bool) -> color {
+        let amount = pressed ? 0.10 : hovered ? 0.05 : 0.0;
+        self.resolved-accent.with-alpha(1.0).mix(#ffffff, 1.0 - amount)
+    }
+    in property <int> mode: 0;
+    in property <color> configured-accent: #e5484d;
+    in property <color> resolved-accent: #e5484d;
+    in property <bool> reduced-effects: false;
+    out property <color> benchmark-marker: #00ff00;
+    out property <bool> dark: mode == 0 ? SystemPalette.color-scheme == ColorScheme.dark : mode == 2;
+
+    out property <color> light-background: #f6f2f3;
+    out property <color> dark-background: #0d0a0c;
+    out property <color> background: dark ? self.dark-background : self.light-background;
+    out property <color> bg: self.background;
+    out property <color> aurora-red: dark ? #e5484d38 : #e5484d1c;
+    out property <color> aurora-maroon: dark ? #6f0e3838 : #6f0e381c;
+    out property <color> aurora-pink: dark ? #be327d21 : #be327d11;
+    out property <color> aurora-orange: dark ? #e66e3214 : #e66e320a;
+    out property <color> aurora-primary: self.accent.with-alpha(self.dark ? 0.24 : 0.28);
+    out property <color> aurora-shadow: self.accent.mix(#000000, 0.65).with-alpha(self.dark ? 0.20 : 0.16);
+    out property <color> aurora-highlight: self.accent.mix(#ffffff, 0.70).with-alpha(self.dark ? 0.18 : 0.24);
+    out property <color> aurora-secondary: self.accent.with-alpha(self.dark ? 0.12 : 0.18);
+    out property <color> accent-outline: self.accent.with-alpha(self.dark ? 0.55 : 0.65);
+    out property <color> accent-glow: self.accent.with-alpha(self.dark ? 0.24 : 0.16);
+    out property <color> scrim: #000000a6;
+    out property <color> surface-glass: dark ? #ffffff10 : #ffffff18;
+    out property <color> surface-glass-hover: dark ? #ffffff23 : #ffffff23;
+    out property <color> border-glass: #ffffff2d;
+    out property <color> text-muted: dark ? #d0d0d0 : #474747;
+    out property <color> light-surface: #ffffff;
+    out property <color> dark-surface: #303030;
+    out property <color> surface: dark ? self.dark-surface : self.light-surface;
+    out property <color> light-surface-raised: #efeeec;
+    out property <color> dark-surface-raised: #383838;
+    out property <color> surface-raised: dark ? self.dark-surface-raised : self.light-surface-raised;
+
+    out property <color> light-text: #241c22;
+    out property <color> dark-text: #f6f5f4;
+    out property <color> text: dark ? self.dark-text : self.light-text;
+    out property <color> light-secondary: #4f3b47;
+    out property <color> dark-secondary: #c0bfbc;
+    out property <color> secondary: self.text-muted;
+    out property <color> light-border: #68656d;
+    out property <color> dark-border: #a3a3a3;
+    out property <color> border: dark ? self.dark-border : self.light-border;
+
+    out property <color> light-accent: #e5484d;
+    out property <color> dark-accent: #e5484d;
+    out property <color> accent: self.resolved-accent;
+    out property <color> accent-surface: self.accent-fill(false, false);
+    out property <color> accent-soft: self.resolved-accent.with-alpha(0.18);
+    out property <color> light-accent-hover: #e65156;
+    out property <color> dark-accent-hover: #e65156;
+    out property <color> accent-hover: self.accent-fill(true, false);
+    out property <color> light-accent-pressed: #e85a5f;
+    out property <color> dark-accent-pressed: #e85a5f;
+    out property <color> accent-pressed: self.accent-fill(false, true);
+    out property <color> light-on-accent: #000000;
+    out property <color> dark-on-accent: #000000;
+    out property <color> on-accent: self.foreground-on(self.accent);
+
+    out property <color> light-button: #e7e5e2;
+    out property <color> dark-button: #444342;
+    out property <color> button: dark ? self.dark-button : self.light-button;
+    out property <color> light-button-hover: #d8d5d1;
+    out property <color> dark-button-hover: #575654;
+    out property <color> button-hover: dark ? self.dark-button-hover : self.light-button-hover;
+    out property <color> light-button-pressed: #c9c6c2;
+    out property <color> dark-button-pressed: #666461;
+    out property <color> button-pressed: dark ? self.dark-button-pressed : self.light-button-pressed;
+    out property <color> light-button-disabled: #e7e5e2;
+    out property <color> dark-button-disabled: #393837;
+    out property <color> button-disabled: dark ? self.dark-button-disabled : self.light-button-disabled;
+    out property <color> light-disabled-text: #514e56;
+    out property <color> dark-disabled-text: #c0bfbc;
+    out property <color> disabled-text: dark ? self.dark-disabled-text : self.light-disabled-text;
+    out property <color> light-focus: #5c1d1f;
+    out property <color> dark-focus: #f5b6b8;
+    out property <color> focus: self.focus-tone();
+
+    out property <color> light-input: #ffffff;
+    out property <color> dark-input: #252525;
+    out property <color> input: dark ? self.dark-input : self.light-input;
+    out property <color> light-placeholder: #59565f;
+    out property <color> dark-placeholder: #c0bfbc;
+    out property <color> placeholder: dark ? self.dark-placeholder : self.light-placeholder;
+    out property <color> light-selection: #f2c8c9;
+    out property <color> dark-selection: #431a1c;
+    out property <color> selection: self.accent.with-alpha(1.0).mix(self.background, 0.25);
+    out property <color> light-overlay: #00000088;
+    out property <color> dark-overlay: #000000aa;
+    out property <color> overlay: dark ? self.dark-overlay : self.light-overlay;
+    out property <color> cover: #ffffff;
+    out property <color> cover-muted: #e8dbe0;
+
+    out property <color> light-success: #176b3a;
+    out property <color> dark-success: #75d99b;
+    out property <color> success: dark ? self.dark-success : self.light-success;
+    out property <color> light-error: #a51d26;
+    out property <color> dark-error: #ff8585;
+    out property <color> error: dark ? self.dark-error : self.light-error;
+    out property <color> light-error-hover: #8f1820;
+    out property <color> dark-error-hover: #e66b72;
+    out property <color> error-hover: dark ? self.dark-error-hover : self.light-error-hover;
+    out property <color> light-error-pressed: #751219;
+    out property <color> dark-error-pressed: #dc626a;
+    out property <color> error-pressed: dark ? self.dark-error-pressed : self.light-error-pressed;
+    out property <color> light-warning: #755000;
+    out property <color> dark-warning: #f6d365;
+    out property <color> warning: dark ? self.dark-warning : self.light-warning;
+    out property <color> light-on-error: #ffffff;
+    out property <color> dark-on-error: #241010;
+    out property <color> on-error: dark ? self.dark-on-error : self.light-on-error;
+    out property <color> light-tint-fallback: #0057b8;
+    out property <color> dark-tint-fallback: #2468b0;
+    out property <color> tint-fallback: dark ? self.dark-tint-fallback : self.light-tint-fallback;
+    out property <color> light-thumbnail-background: #e7e5e2;
+    out property <color> dark-thumbnail-background: #444342;
+    out property <color> thumbnail-background: dark ? self.dark-thumbnail-background : self.light-thumbnail-background;
+    out property <color> light-thumbnail-foreground: #241f31;
+    out property <color> dark-thumbnail-foreground: #f6f5f4;
+    out property <color> thumbnail-foreground: dark ? self.dark-thumbnail-foreground : self.light-thumbnail-foreground;
+
+    out property <color> light-accent-text: #ffffff;
+    out property <color> dark-accent-text: #ffffff;
+    out property <color> light-red: #a51d26;
+    out property <color> dark-red: #ff8585;
+    out property <color> light-disabled: #e7e5e2;
+    out property <color> dark-disabled: #393837;
+    out property <color> light-button-text: #241f31;
+    out property <color> dark-button-text: #f6f5f4;
+    out property <color> light-input-text: #241f31;
+    out property <color> dark-input-text: #f6f5f4;
+    out property <color> light-border-focus: #5c1d1f;
+    out property <color> dark-border-focus: #f5b6b8;
+    out property <color> light-destructive-text: #ffffff;
+    out property <color> dark-destructive-text: #241010;
+    out property <color> light-focus-on-accent: #250c0c;
+    out property <color> dark-focus-on-accent: #250c0c;
+    out property <color> light-focus-on-error: #f1dbdc;
+    out property <color> dark-focus-on-error: #291515;
+    out property <color> accent-text: self.foreground-on(self.accent);
+    out property <color> red: dark ? self.dark-red : self.light-red;
+    out property <color> disabled: dark ? self.dark-disabled : self.light-disabled;
+    out property <color> button-text: dark ? self.dark-button-text : self.light-button-text;
+    out property <color> input-text: dark ? self.dark-input-text : self.light-input-text;
+    out property <color> border-focus: self.focus;
+    out property <color> destructive-text: dark ? self.dark-destructive-text : self.light-destructive-text;
+    out property <color> focus-on-accent: self.colored-focus(self.accent);
+    out property <color> focus-on-error: self.colored-focus(self.error);
+
+    out property <length> radius-large: 16px;
+    out property <length> radius-small: 10px;
+    out property <length> radius-card: 14px;
+    out property <length> radius-chip: 999px;
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 18px;
+    out property <length> space-5: 24px;
+}

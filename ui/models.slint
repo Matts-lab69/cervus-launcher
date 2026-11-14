@@ -1,0 +1,13 @@
+export struct CandidateRow { path: string, label: string, score: string, selected: bool }
+export struct ImportRow { id: string, name: string, detail: string, selected: bool, enabled: bool, warning: string }
+export struct FormData {
+    name: string, install-dir: string, executable: string, arguments: string,
+    working-dir: string, cover: string, icon: string, notes: string,
+    open-steam-before-launch: bool,
+}
+
+export struct GameRow {
+    id: string, name: string, initial: string, tint: color, cover: image,
+    playtime: string, last-played: string, favorite: bool, running: bool,
+    missing: bool, error: string, source: string,
+}

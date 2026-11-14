@@ -1,0 +1,39 @@
+import { GameCard } from "GameCard.slint";
+import { GameRow } from "../models.slint";
+
+export component GameGrid inherits Rectangle {
+    in property <[GameRow]> games;
+    in property <bool> list-view;
+    in property <string> selected-id;
+    in property <int> card-size: 0;
+    callback select(string);
+    callback activate(string, bool);
+    callback favorite-requested(string);
+    in property <length> viewport-y: 0px;
+    in property <length> viewport-height: 500px;
+    callback visible-range(int, int);
+    property <length> cover-width: root.card-size == 0 ? 144px : root.card-size == 1 ? 176px : 208px;
+    property <length> cell-width: root.list-view ? self.width : root.cover-width + 16px;
+    property <int> columns: root.list-view ? 1 : max(1, floor((self.width - 8px) / root.cell-width));
+    property <length> row-height: root.list-view ? 72px : root.cover-width * 1.5 + 16px;
+    property <int> first-index: max(0, floor(max(0px, -root.viewport-y) / root.row-height) - 1) * root.columns;
+    property <int> last-index: min(root.games.length - 1, (ceil((max(0px, -root.viewport-y) + root.viewport-height) / root.row-height) + 1) * root.columns - 1);
+    changed first-index => { root.visible-range(root.first-index, root.last-index); }
+    changed last-index => { root.visible-range(root.first-index, root.last-index); }
+    changed games => { root.visible-range(root.first-index, root.last-index); }
+    init => { root.visible-range(root.first-index, root.last-index); }
+    height: 8px + max(1, ceil(root.games.length / root.columns)) * root.row-height;
+    for game[i] in root.games: GameCard {
+        x: 4px + (root.list-view ? 0px : Math.mod(i, root.columns) * root.cell-width);
+        y: 4px + floor(i / root.columns) * root.row-height;
+        width: root.list-view ? parent.width - 8px : root.cover-width;
+        height: root.list-view ? 64px : root.cover-width * 1.5;
+        name: game.name; initial: game.initial; tint: game.tint; cover: game.cover;
+        playtime: game.playtime; favorite: game.favorite; running: game.running;
+        missing: game.missing; error: game.error; selected: game.id == root.selected-id;
+        list-view: root.list-view; card-size: root.card-size;
+        clicked => { root.select(game.id); }
+        activated => { root.activate(game.id, game.running); }
+        favorite-requested => { root.favorite-requested(game.id); }
+    }
+}

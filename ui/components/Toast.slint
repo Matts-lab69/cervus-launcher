@@ -1,0 +1,18 @@
+import { Theme } from "../theme.slint";
+
+export component Toast inherits Rectangle {
+    in property <string> message;
+    in property <bool> persistent;
+    property <bool> expired: false;
+    changed message => { root.expired = false; hide-timer.restart(); }
+    visible: root.message != "" && (root.persistent || !root.expired);
+    height: root.visible ? 36px : 0px;
+    clip: true;
+    accessible-role: text;
+    accessible-label: root.message;
+    background: Theme.surface-raised;
+    border-radius: Theme.radius-small;
+    border-width: 1px; border-color: Theme.border;
+    Text { x: 8px; y: 0px; width: max(0px, parent.width - 16px); height: parent.height; text: root.message; color: Theme.text; vertical-alignment: center; overflow: elide; }
+    hide-timer := Timer { interval: 6s; running: root.message != "" && !root.persistent; triggered => { root.expired = true; } }
+}

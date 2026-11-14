@@ -1,0 +1,44 @@
+import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { IconButton } from "IconButton.slint";
+import { TheTextInput as TextInput } from "TextInput.slint";
+import { StyledButton } from "StyledButton.slint";
+
+export component HeaderBar inherits HorizontalBox {
+    in-out property <string> search;
+    in property <int> focus-search-request;
+    out property <bool> search-has-focus: search-input.input-has-focus;
+    callback add-requested();
+    callback settings-requested();
+    callback about-requested();
+    callback search-changed(string);
+    callback sidebar-toggle();
+    callback folder-import-requested();
+    callback steam-import-requested();
+    height: 64px; padding: 10px; spacing: 10px;
+    IconButton { icon-name: "sidebar"; accessible-name: Texts.sidebar-toggle; clicked => { root.sidebar-toggle(); } }
+    search-input := TextInput {
+        icon-name: "search";
+        accessible-name: Texts.search-placeholder; horizontal-stretch: 1;
+        placeholder-text: Texts.search-placeholder; text <=> root.search;
+        edited => { root.search-changed(root.search); }
+        accepted => { root.search-changed(root.search); }
+    }
+    changed focus-search-request => { search-input.focus(); }
+    add-menu-button := IconButton { icon-name: "add"; accessible-name: Texts.add-game; clicked => { add-menu.show(); } }
+    add-menu := PopupWindow {
+        x: max(0px, min(add-menu-button.x + add-menu-button.width - self.width, root.width - self.width - 10px));
+        y: 60px; width: 200px; height: 140px;
+        Rectangle {
+            width: parent.width; height: parent.height; clip: true;
+            background: Theme.surface; border-width: 1px; border-color: Theme.accent-outline; border-radius: Theme.radius-small;
+            VerticalBox {
+                padding: 6px; spacing: 4px;
+                StyledButton { text: Texts.add-game; horizontal-stretch: 1; clicked => { root.add-requested(); add-menu.close(); } }
+                StyledButton { text: Texts.import-folder; horizontal-stretch: 1; clicked => { root.folder-import-requested(); add-menu.close(); } }
+                StyledButton { text: Texts.import-steam; horizontal-stretch: 1; clicked => { root.steam-import-requested(); add-menu.close(); } }
+            }
+        }
+    }
+}

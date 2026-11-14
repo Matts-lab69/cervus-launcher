@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+
+export component StyledButton inherits FocusScope {
+    in property <string> text;
+    in property <bool> accent: false;
+    in property <bool> destructive: false;
+    in property <bool> on-error: false;
+    in property <bool> selected: false;
+    callback clicked();
+    preferred-height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    preferred-width: label.preferred-width + 28px;
+    min-width: label.preferred-width + 28px;
+    accessible-role: button;
+    accessible-label: self.text;
+    property <bool> hovered: touch-area.has-hover;
+    property <bool> pressed: touch-area.pressed;
+    property <color> base-color: root.on-error || root.destructive ? Theme.error : root.accent || root.selected ? Theme.accent : Theme.button;
+
+    Rectangle {
+        border-radius: Theme.radius-small;
+        background: !root.enabled ? Theme.button-disabled
+            : root.pressed ? (root.on-error || root.destructive ? Theme.error-pressed : root.accent || root.selected ? Theme.accent-pressed : Theme.button-pressed)
+            : root.hovered ? (root.on-error || root.destructive ? Theme.error-hover : root.accent || root.selected ? Theme.accent-hover : Theme.button-hover)
+            : root.base-color;
+        border-width: root.has-focus ? 2px : 1px;
+        border-color: root.has-focus ? (root.on-error || root.destructive ? Theme.focus-on-error : root.accent || root.selected ? Theme.focus-on-accent : Theme.accent) : root.hovered && root.enabled ? (root.on-error || root.destructive ? Theme.error-hover : root.accent || root.selected ? Theme.accent-hover : Theme.accent) : root.on-error ? Theme.on-error : Theme.border;
+        if root.enabled && (root.hovered || root.has-focus) && !root.pressed: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-small;
+            background: @radial-gradient(circle, (root.on-error || root.destructive ? Theme.error : root.accent || root.selected ? Theme.accent : Theme.button).with-alpha(0.16) 0%, (root.on-error || root.destructive ? Theme.error : root.accent || root.selected ? Theme.accent : Theme.button).with-alpha(0.02) 100%);
+        }
+        label := Text {
+            text: root.text;
+            color: !root.enabled ? Theme.disabled-text : root.on-error || root.destructive ? Theme.on-error : root.accent || root.selected ? Theme.foreground-on(parent.background) : Theme.button-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            x: 12px; width: parent.width - 24px; height: parent.height;
+        }
+        touch-area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    }
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Return || event.text == Key.Space) { root.clicked(); accept }
+        else { reject }
+    }
+}

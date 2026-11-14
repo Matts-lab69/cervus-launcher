@@ -1,0 +1,70 @@
+import { VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { StyledButton } from "StyledButton.slint";
+import { Texts } from "../texts.slint";
+import { IconButton } from "IconButton.slint";
+import { StyledSelector } from "StyledSelector.slint";
+
+export component GameDetail inherits VerticalBox {
+    in property <string> name;
+    in property <string> initial;
+    in property <image> cover;
+    property <bool> has-cover: root.cover.width > 0 && root.cover.height > 0;
+    in property <color> tint;
+    in property <string> source;
+    in property <string> playtime;
+    in property <string> last-played;
+    in property <string> size;
+    in property <string> error;
+    in property <bool> missing;
+    in property <bool> running;
+    in property <bool> favorite;
+    in-out property <int> search-store-index: 0;
+    callback action(string);
+    callback search-store-changed(int);
+    callback close-requested();
+    padding: 16px; spacing: 8px; alignment: start;
+    HorizontalBox {
+        height: 40px; padding: 0px; spacing: 8px;
+        IconButton { icon-name: "back"; accessible-name: Texts.back; clicked => { root.close-requested(); } }
+        Text { text: root.name; color: Theme.text; font-size: 1.5rem; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; overflow: elide; Tooltip { text: @markdown("\{root.name}"); } }
+        IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.close-requested(); } }
+    }
+    HorizontalBox {
+        padding: 0px; alignment: center;
+        Rectangle {
+        width: min(parent.width, 176px); height: min(parent.width, 176px) * 1.5;
+        background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-card; clip: true;
+        if root.has-cover: Image { width: parent.width; height: parent.height; source: root.cover; image-fit: contain; }
+        if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 2.5rem; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+    VerticalBox {
+        padding: 0px; spacing: 4px; alignment: start; vertical-stretch: 0;
+        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.source; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.source; color: Theme.text; horizontal-alignment: right; } }
+        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.playtime; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.playtime; color: Theme.text; horizontal-alignment: right; } }
+        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.last-played-label; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.last-played; color: Theme.text; horizontal-alignment: right; } }
+        if root.size != "": HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.install-size; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.size; color: Theme.text; horizontal-alignment: right; } }
+    }
+    if root.missing: Text { text: Texts.file-missing; color: Theme.warning; wrap: word-wrap; }
+    if root.error != "": Text { text: root.error; color: Theme.error; wrap: word-wrap; }
+    Text { text: "Buscar en tienda"; color: Theme.secondary; }
+    StyledSelector {
+        model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"];
+        current-index: root.search-store-index;
+        horizontal-stretch: 1;
+        selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); }
+    }
+    StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
+    StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
+    if root.running: Text { text: Texts.running; color: Theme.success; }
+    HorizontalBox {
+        padding: 0px;
+        height: 40px;
+        spacing: 8px;
+        IconButton { icon-name: root.favorite ? "star-filled" : "star"; checkable: true; accessible-name: root.favorite ? Texts.unfavorite : Texts.favorite; selected: root.favorite; clicked => { root.action("favorite"); } }
+        IconButton { icon-name: "edit"; accessible-name: Texts.edit; clicked => { root.action("edit"); } }
+        IconButton { icon-name: "open-folder"; accessible-name: Texts.open-folder; clicked => { root.action("open-game-folder"); } }
+        IconButton { icon-name: "trash"; accessible-name: Texts.remove; enabled: !root.running; clicked => { root.action("remove"); } }
+    }
+}

@@ -1,0 +1,152 @@
+import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+import { FormData, CandidateRow } from "../models.slint";
+import { TheTextInput as TextInput } from "TextInput.slint";
+import { IconButton } from "IconButton.slint";
+import { StyledCheckBox } from "StyledCheckBox.slint";
+
+export component GameFormDialog inherits ScrollView {
+    in-out property <FormData> form-data;
+    in property <[CandidateRow]> candidates;
+    in property <image> cover-preview;
+    in property <image> icon-preview;
+    in property <int> focus-name-request;
+    callback form-changed(FormData);
+    callback candidate-selected(string);
+    callback action(string, string);
+
+    content-width: max(0px, self.visible-width - 12px);
+    init => { name-field.focus(); }
+    changed focus-name-request => { name-field.focus(); }
+
+    VerticalBox {
+        width: max(0px, root.visible-width - 12px);
+        padding: 0px;
+        spacing: 12px;
+
+        VerticalBox {
+            spacing: 8px;
+            padding: 0px;
+            Text { text: Texts.cover; color: Theme.text; }
+            HorizontalBox { padding: 0px; spacing: 12px;
+                Rectangle {
+                    width: 80px; height: 120px; background: Theme.surface-raised; border-radius: Theme.radius-small; clip: true;
+                    if root.cover-preview.width > 0 && root.cover-preview.height > 0: Image { width: parent.width; height: parent.height; source: root.cover-preview; image-fit: contain; }
+                }
+                VerticalBox { padding: 0px; alignment: center; spacing: 8px;
+                    HorizontalBox { spacing: 8px;
+                        TextInput { horizontal-stretch: 1; accessible-name: Texts.cover; text: root.form-data.cover;
+                            edited => { root.form-data = { name: root.form-data.name, install-dir: root.form-data.install-dir, executable: root.form-data.executable, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: self.text, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch }; root.form-changed(root.form-data); }
+                        }
+                        IconButton { icon-name: "edit"; accessible-name: Texts.choose-cover; clicked => { root.action("pick-cover", ""); } }
+                    }
+                }
+            }
+        }
+        VerticalBox {
+            spacing: 8px; padding: 0px;
+            Text { text: Texts.icon; color: Theme.text; }
+            HorizontalBox { padding: 0px; spacing: 12px;
+                Rectangle {
+                    width: 80px; height: 80px; background: Theme.surface-raised; border-radius: Theme.radius-small; clip: true;
+                    if root.icon-preview.width > 0 && root.icon-preview.height > 0: Image { width: parent.width; height: parent.height; source: root.icon-preview; image-fit: contain; }
+                }
+                HorizontalBox { horizontal-stretch: 1; alignment: center; spacing: 8px;
+                    TextInput { horizontal-stretch: 1; accessible-name: Texts.icon; text: root.form-data.icon;
+                        edited => { root.form-data = { name: root.form-data.name, install-dir: root.form-data.install-dir, executable: root.form-data.executable, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: self.text, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch }; root.form-changed(root.form-data); }
+                    }
+                    IconButton { icon-name: "edit"; accessible-name: Texts.choose-icon; clicked => { root.action("pick-icon", ""); } }
+                }
+            }
+        }
+        VerticalBox {
+            spacing: 8px;
+            padding: 0px;
+            Text { text: Texts.name; color: Theme.text; }
+            name-field := TextInput {
+                accessible-name: Texts.name;
+                text: root.form-data.name;
+                edited => {
+                    root.form-data = { name: self.text, install-dir: root.form-data.install-dir, executable: root.form-data.executable, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch };
+                    root.form-changed(root.form-data);
+                }
+            }
+        }
+        VerticalBox {
+            spacing: 8px;
+            padding: 0px;
+            Text { text: Texts.install-dir; color: Theme.text; }
+            HorizontalBox { padding: 0px; spacing: 8px;
+                TextInput {
+                    horizontal-stretch: 1; accessible-name: Texts.install-dir; text: root.form-data.install-dir;
+                    edited => { root.form-data = { name: root.form-data.name, install-dir: self.text, executable: root.form-data.executable, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch }; root.form-changed(root.form-data); }
+                }
+                Rectangle { width: 40px; height: 40px; background: Theme.surface-glass; border-radius: Theme.radius-small; border-width: 1px; border-color: Theme.border-glass;
+                    HorizontalBox { padding: 0px; alignment: center;
+                        IconButton { icon-name: "open-folder"; accessible-name: Texts.choose-folder; clicked => { root.action("pick-game-folder", ""); } }
+                    }
+                }
+            }
+        }
+        VerticalBox {
+            spacing: 8px;
+            padding: 0px;
+            Text { text: Texts.executable; color: Theme.text; }
+            HorizontalBox { padding: 0px; spacing: 8px;
+                TextInput {
+                    horizontal-stretch: 1; accessible-name: Texts.executable; text: root.form-data.executable;
+                    edited => { root.form-data = { name: root.form-data.name, install-dir: root.form-data.install-dir, executable: self.text, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch }; root.form-changed(root.form-data); }
+                }
+                Rectangle { width: 40px; height: 40px; background: Theme.surface-glass; border-radius: Theme.radius-small; border-width: 1px; border-color: Theme.border-glass;
+                    HorizontalBox { padding: 0px; alignment: center;
+                            IconButton { icon-name: "executable-file"; accessible-name: Texts.choose-executable; clicked => { root.action("pick-executable", ""); } }
+                    }
+                }
+            }
+        }
+        if root.candidates.length > 0: VerticalBox {
+            padding: 0px;
+            spacing: 4px;
+            Text { text: Texts.candidates; color: Theme.text; }
+            for candidate in root.candidates: candidate-row := FocusScope {
+                width: parent.width; height: 44px;
+                accessible-role: button; accessible-label: candidate.label; accessible-enabled: true;
+                accessible-action-default => { root.candidate-selected(candidate.path); }
+                key-pressed(event) => {
+                    if event.text == Key.Return || event.text == Key.Space { root.candidate-selected(candidate.path); accept }
+                    else { reject }
+                }
+                Rectangle {
+                    width: parent.width; height: parent.height;
+                    background: candidate.selected ? Theme.accent-soft : Theme.surface-glass; border-radius: Theme.radius-small;
+                    border-width: candidate-row.has-focus ? 2px : 0px;
+                    border-color: Theme.accent;
+                    HorizontalBox { padding: 0px; padding-left: 10px; padding-right: 10px; spacing: 8px;
+                    VerticalBox { padding: 0px; alignment: center; horizontal-stretch: 1; spacing: 2px;
+                        Text { text: candidate.label; color: Theme.text; overflow: elide; }
+                        Text { text: candidate.score; color: Theme.text-muted; font-size: 0.85rem; }
+                    }
+                    }
+                    TouchArea { width: parent.width; height: parent.height; clicked => { candidate-row.focus(); root.candidate-selected(candidate.path); } }
+                }
+            }
+        }
+        VerticalBox {
+            spacing: 8px;
+            padding: 0px;
+            Text { text: Texts.arguments; color: Theme.text; }
+            TextInput { accessible-name: Texts.arguments; text: root.form-data.arguments;
+                edited => { root.form-data = { name: root.form-data.name, install-dir: root.form-data.install-dir, executable: root.form-data.executable, arguments: self.text, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: root.form-data.open-steam-before-launch }; root.form-changed(root.form-data); }
+            }
+        }
+        StyledCheckBox {
+            text: "Abrir Steam antes de ejecutar";
+            checked: root.form-data.open-steam-before-launch;
+            toggled => {
+                root.form-data = { name: root.form-data.name, install-dir: root.form-data.install-dir, executable: root.form-data.executable, arguments: root.form-data.arguments, working-dir: root.form-data.working-dir, cover: root.form-data.cover, icon: root.form-data.icon, notes: root.form-data.notes, open-steam-before-launch: self.checked };
+                root.form-changed(root.form-data);
+            }
+        }
+    }
+}

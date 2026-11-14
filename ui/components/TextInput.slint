@@ -1,0 +1,45 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export component TheTextInput inherits FocusScope {
+    in-out property <string> text;
+    in property <string> placeholder-text: "";
+    in property <string> accessible-name: "";
+    in property <string> icon-name: "";
+    in property <bool> password: false;
+    property <length> text-inset: root.icon-name == "" ? 10px : 38px;
+    callback edited();
+    callback accepted();
+    out property <bool> input-has-focus: input.has-focus;
+    preferred-height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    focus-on-click: false;
+    forward-focus: input;
+    Rectangle {
+        background: Theme.input;
+        border-width: input.has-focus && root.icon-name == "" ? 2px : 1px;
+        border-color: root.icon-name != "" ? (input.has-focus ? Theme.accent : Theme.accent-outline) : input.has-focus ? Theme.accent : Theme.border;
+        border-radius: Theme.radius-small;
+        if root.icon-name != "": Icon { name: root.icon-name; size: 18px; x: 12px; y: (parent.height - self.height) / 2; icon-color: Theme.accent; }
+        input := TextInput {
+            input-type: root.password ? InputType.password : InputType.text;
+            x: root.text-inset; y: 2px; width: max(0px, parent.width - root.text-inset - 10px); height: parent.height - 4px;
+            accessible-role: text-input;
+            accessible-label: root.accessible-name;
+            text <=> root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            edited => { root.edited(); }
+            accepted => { root.accepted(); }
+        }
+        if root.text == "" && !input.has-focus && root.placeholder-text != "": Text {
+            x: root.text-inset; y: 2px; width: max(0px, parent.width - root.text-inset - 10px); height: parent.height - 4px;
+            text: root.placeholder-text; color: Theme.placeholder; vertical-alignment: center;
+        }
+    }
+}

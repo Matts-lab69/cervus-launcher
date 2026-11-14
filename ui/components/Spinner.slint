@@ -1,0 +1,15 @@
+import { VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Texts } from "../texts.slint";
+
+export component Spinner inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-large;
+    VerticalBox {
+        alignment: center; spacing: 12px;
+        Text { text: Texts.loading; color: Theme.secondary; horizontal-alignment: center; }
+        Rectangle { width: 240px; height: 12px; border-radius: Theme.radius-small; background: Theme.surface-raised; }
+        Rectangle { width: 190px; height: 12px; border-radius: Theme.radius-small; background: Theme.surface-raised; }
+        Rectangle { width: 215px; height: 12px; border-radius: Theme.radius-small; background: Theme.surface-raised; }
+    }
+}

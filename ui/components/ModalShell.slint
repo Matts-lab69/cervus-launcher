@@ -1,0 +1,24 @@
+import { Theme } from "../theme.slint";
+
+export component ModalShell inherits Rectangle {
+    in property <bool> active;
+    in property <length> host-width;
+    in property <length> host-height;
+    in property <length> panel-width: 760px;
+    in property <length> panel-height: 560px;
+    out property <length> content-width: panel.width;
+    out property <length> content-height: panel.height;
+    visible: root.active;
+    x: 0px; y: 0px; width: root.host-width; height: root.host-height;
+    background: Theme.overlay;
+    TouchArea { clicked => { } }
+    panel := Rectangle {
+        x: (parent.width - min(root.panel-width, parent.width - 32px)) / 2;
+        y: (parent.height - min(root.panel-height, parent.height - 32px)) / 2;
+        width: min(root.panel-width, parent.width - 32px);
+        height: min(root.panel-height, parent.height - 32px);
+        background: Theme.surface; border-radius: Theme.radius-large;
+        border-width: 1px; border-color: Theme.accent-outline;
+        @children
+    }
+}

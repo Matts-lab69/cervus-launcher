@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export component IconButton inherits FocusScope {
+    in property <string> icon-name;
+    in property <string> accessible-name;
+    in property <bool> selected: false;
+    in property <bool> solid: false;
+    in property <bool> checkable: false;
+    callback clicked();
+    out property <bool> hovered: area.has-hover;
+    out property <bool> pressed: area.pressed;
+    width: 40px; height: 40px;
+    horizontal-stretch: 0; vertical-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.selected;
+    Rectangle {
+        width: parent.width; height: parent.height;
+        border-radius: Theme.radius-small;
+        border-width: 1px;
+        border-color: root.has-focus ? (root.solid && root.selected && !root.pressed && root.enabled ? Theme.focus-on-accent : Theme.accent) : root.hovered && root.enabled ? Theme.accent : Theme.accent-outline;
+        background: !root.enabled ? Theme.button-disabled : root.pressed ? Theme.button-pressed : root.selected ? (root.solid ? Theme.accent : Theme.accent-soft) : root.solid ? Theme.surface : Theme.surface-glass;
+        if root.enabled && (root.hovered || root.has-focus) && !root.pressed && !(root.solid && root.selected): Rectangle {
+            width: parent.width; height: parent.height; border-radius: Theme.radius-small;
+            background: @radial-gradient(circle, Theme.accent-glow 0%, Theme.accent.with-alpha(0.04) 100%);
+        }
+        Icon { name: root.icon-name; size: 20px; icon-color: !root.enabled ? Theme.disabled-text : root.solid && root.selected && !root.pressed ? Theme.on-accent : Theme.text; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+        area := TouchArea { enabled: root.enabled; clicked => { root.focus(); root.clicked(); } }
+        Tooltip { text: @markdown("\{root.accessible-name}"); }
+    }
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => { if root.enabled && (event.text == Key.Return || event.text == Key.Space) { root.clicked(); accept } else { reject } }
+}

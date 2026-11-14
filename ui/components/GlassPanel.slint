@@ -1,0 +1,9 @@
+import { Theme } from "../theme.slint";
+
+export component GlassPanel inherits Rectangle {
+    in property <bool> hovered: false;
+    border-radius: Theme.radius-large;
+    border-width: 1px;
+    border-color: Theme.border-glass;
+    background: root.hovered ? Theme.surface-glass-hover : Theme.surface-glass;
+}
