@@ -8,6 +8,7 @@ use crate::ui::dialogs::{DialogAdapter, DialogPurpose};
 use crate::ui::workflows::{ImportPresentation, WorkflowState};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 pub struct UiEngine {
@@ -18,9 +19,18 @@ pub struct UiEngine {
     store: Arc<dyn LibraryStore>,
     sender: mpsc::Sender<Command>,
     dialogs: DialogAdapter,
+    launch_tokens: HashMap<String, Arc<AtomicBool>>,
 }
 
 impl UiEngine {
+    pub fn launching(&self) -> bool {
+        !self.launch_tokens.is_empty()
+    }
+    pub fn cancel_launch(&mut self) {
+        for token in self.launch_tokens.values() {
+            token.store(true, Ordering::Release);
+        }
+    }
     pub fn new(
         controller: AppController,
         store: Arc<dyn LibraryStore>,
@@ -35,6 +45,7 @@ impl UiEngine {
             workflow: WorkflowState::default(),
             launch_errors: HashMap::new(),
             dialogs: DialogAdapter::default(),
+            launch_tokens: HashMap::new(),
         }
     }
 
@@ -210,16 +221,72 @@ impl UiEngine {
                 self.controller.update_config(config)
             }
             Command::Launch(value) => {
-                let result = parse_id(&value).and_then(|id| self.controller.launch(&id));
-                match &result {
-                    Ok(()) => {
+                if self.launch_tokens.contains_key(&value) {
+                    self.controller
+                        .report_result(Err("El juego ya se está iniciando".into()));
+                    return false;
+                }
+                let Ok(id) = parse_id(&value) else {
+                    return false;
+                };
+                let (game, launcher) = match self.controller.launch_job(&id) {
+                    Ok(job) => job,
+                    Err(error) => {
+                        self.controller.report_result(Err(error));
+                        return false;
+                    }
+                };
+                if !game.open_steam_before_launch {
+                    let result = self.controller.launch(&id);
+                    if let Err(error) = &result {
+                        self.launch_errors.insert(value.clone(), error.clone());
+                    } else {
                         self.launch_errors.remove(&value);
                     }
-                    Err(error) => {
-                        self.launch_errors.insert(value, error.clone());
+                    if result.is_err() {
+                        self.controller.report_result(result);
                     }
+                    return false;
                 }
-                result
+                let token = Arc::new(AtomicBool::new(false));
+                self.launch_tokens.insert(value.clone(), token.clone());
+                let launch_id = value.clone();
+                let sender = self.sender.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("cervus-steam-launch".into())
+                    .spawn(move || {
+                        let result = launcher
+                            .launch_with_cancel(&game, token)
+                            .map_err(|error| error.to_string());
+                        let _ = sender.send(Command::LaunchCompleted(value, result));
+                    });
+                if let Err(error) = spawned {
+                    self.launch_tokens.remove(&launch_id);
+                    self.controller.report_result(Err(error.to_string()));
+                    return false;
+                }
+                self.controller.report_result(Ok(()));
+                return false;
+            }
+            Command::CancelLaunch(value) => {
+                if value.is_empty() {
+                    self.cancel_launch();
+                } else if let Some(token) = self.launch_tokens.get(&value) {
+                    token.store(true, Ordering::Release);
+                }
+                return false;
+            }
+            Command::LaunchCompleted(value, result) => {
+                self.launch_tokens.remove(&value);
+                let result =
+                    parse_id(&value).and_then(|id| self.controller.complete_launch(&id, result));
+                if let Err(error) = &result {
+                    self.launch_errors.insert(value, error.clone());
+                    self.controller.report_result(Err(error.clone()));
+                } else {
+                    self.launch_errors.remove(&value);
+                }
+                return false;
             }
             Command::Stop(value) => {
                 let result = parse_id(&value).and_then(|id| self.controller.stop(&id));
@@ -234,6 +301,25 @@ impl UiEngine {
                 result
             }
             Command::OpenFolder(id) => self.open_folder(id.as_deref()),
+            Command::ShortcutAction { id, remove } => {
+                let snapshot = self.controller.snapshot();
+                let Some(game) = snapshot.library.as_ref().and_then(|library| {
+                    GameId::parse(&id)
+                        .ok()
+                        .and_then(|game_id| library.find(&game_id))
+                }) else {
+                    return false;
+                };
+                let result = crate::ui::shortcut_actions::execute(game, remove);
+                tracing::info!(
+                    operation = "shortcuts",
+                    success = result.is_ok(),
+                    remove,
+                    "Shortcut operation completed"
+                );
+                self.controller.report_result(result.map(|_| ()));
+                return false;
+            }
             Command::OpenSearch(id) => {
                 let snapshot = self.controller.snapshot();
                 let Some(game) = snapshot.library.as_ref().and_then(|library| {
@@ -254,7 +340,14 @@ impl UiEngine {
                 return false;
             }
             Command::PrepareClose => {
-                if self.workflow.busy {
+                if self.launching() {
+                    self.cancel_launch();
+                    self.controller.checkpoint();
+                    if !self.controller.has_pending_writes() {
+                        return true;
+                    }
+                    return false;
+                } else if self.workflow.busy {
                     Err(crate::ui::copy::WAIT_OPERATION_OR_CANCEL.into())
                 } else {
                     self.controller.checkpoint();
@@ -265,6 +358,7 @@ impl UiEngine {
                 }
             }
             Command::Shutdown => {
+                self.cancel_launch();
                 self.controller.shutdown();
                 return false;
             }

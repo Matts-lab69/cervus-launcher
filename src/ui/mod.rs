@@ -11,6 +11,7 @@ pub mod media;
 pub mod media_coordinator;
 pub mod private_memory;
 pub mod runtime;
+pub mod shortcut_actions;
 pub mod system_accent;
 pub mod view;
 pub mod visual_preferences;

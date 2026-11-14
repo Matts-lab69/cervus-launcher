@@ -260,6 +260,52 @@ impl AppController {
         result
     }
 
+    pub fn launch_job(&self, id: &GameId) -> Result<(Game, Arc<dyn GameLauncher>), String> {
+        self.ensure_library()?;
+        if self.sessions.contains_key(id) {
+            return Err("Este juego ya está en ejecución".into());
+        }
+        self.library
+            .as_ref()
+            .and_then(|library| library.find(id))
+            .cloned()
+            .map(|game| (game, self.launcher.clone()))
+            .ok_or_else(|| "Juego no encontrado".into())
+    }
+
+    pub fn complete_launch(
+        &mut self,
+        id: &GameId,
+        result: Result<Box<dyn RunningProcess>, String>,
+    ) -> Result<(), String> {
+        let process = result?;
+        if self.sessions.contains_key(id) {
+            return Err("Este juego ya está en ejecución".into());
+        }
+        let warning = process.launch_warning();
+        if let Some(library) = self.library.as_mut() {
+            if let Some(game) = library.find_mut(id) {
+                game.last_played = Some(unix_now());
+            }
+        }
+        self.dirty_library = true;
+        self.sessions.insert(
+            *id,
+            Session {
+                process,
+                started: Instant::now(),
+                accounted: Duration::ZERO,
+            },
+        );
+        let result = self.persist_library();
+        if result.is_ok() {
+            if let Some(warning) = warning {
+                self.status = Some(warning);
+            }
+        }
+        result
+    }
+
     pub fn stop(&mut self, id: &GameId) -> Result<(), String> {
         let mut session = self
             .sessions

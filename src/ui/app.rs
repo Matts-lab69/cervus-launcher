@@ -259,6 +259,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             "select" => Some(ControllerCommand::Select(Some(value))),
             "play" => Some(ControllerCommand::Launch(value)),
+            "cancel-launch" => Some(ControllerCommand::CancelLaunch(String::new())),
             "stop" => Some(ControllerCommand::Stop(value)),
             "favorite" => Some(ControllerCommand::ToggleFavorite(value)),
             "confirm-remove" => Some(ControllerCommand::Remove(value)),
@@ -346,6 +347,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             "open-game-folder" => Some(ControllerCommand::OpenFolder(Some(value))),
             "search-game" => Some(ControllerCommand::OpenSearch(value)),
+            "create-shortcuts" => Some(ControllerCommand::ShortcutAction {
+                id: value,
+                remove: false,
+            }),
+            "remove-shortcuts" => Some(ControllerCommand::ShortcutAction {
+                id: value,
+                remove: true,
+            }),
             "open-data-folder" => Some(ControllerCommand::OpenFolder(None)),
             "focus-search" => None,
             _ => None,
@@ -466,7 +475,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let mut requested_size: SizeRequest = None;
     timer.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(100),
+        Duration::from_secs(1),
         move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let selected_id = ui.get_selected_id().to_string();

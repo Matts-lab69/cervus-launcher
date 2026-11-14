@@ -54,9 +54,18 @@ pub enum ControllerCommand {
     CancelWorkflow,
     ShowDialog(String),
     Launch(String),
+    CancelLaunch(String),
+    LaunchCompleted(
+        String,
+        Result<Box<dyn crate::application::ports::RunningProcess>, String>,
+    ),
     Stop(String),
     OpenFolder(Option<String>),
     OpenSearch(String),
+    ShortcutAction {
+        id: String,
+        remove: bool,
+    },
     Geometry(u32, u32),
     PrepareClose,
     Tick,

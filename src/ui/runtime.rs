@@ -99,6 +99,7 @@ fn run_worker(
         let mut sync_search = false;
         match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(ControllerCommand::Shutdown) => {
+                engine.cancel_launch();
                 engine.controller.shutdown();
                 break;
             }
@@ -118,6 +119,7 @@ fn run_worker(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => engine.controller.tick(),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
+                engine.cancel_launch();
                 engine.controller.shutdown();
                 break;
             }
@@ -204,6 +206,7 @@ fn publish(
     let errors = engine.launch_errors.clone();
     let data_path = engine.data_dir.to_string_lossy().into_owned();
     let pending_writes = engine.controller.has_pending_writes();
+    let steam_launching = engine.launching();
     let media_generation = media.generation();
     let media_keys = media.keys();
     let rejected_ids = media.rejected_ids();
@@ -233,6 +236,7 @@ fn publish(
             );
         });
         view::apply_workflow(&ui, &workflow);
+        ui.set_steam_launching(steam_launching);
     });
 }
 

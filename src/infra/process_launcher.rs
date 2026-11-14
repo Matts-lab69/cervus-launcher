@@ -41,6 +41,7 @@ impl RunningProcess for WarningProcess {
 #[cfg(windows)]
 struct ChildProcess {
     child: Child,
+    job: Option<crate::infra::windows_job::ProcessJob>,
     started: std::time::Instant,
     shortcut: bool,
     tracking_error: Option<String>,
@@ -54,6 +55,19 @@ impl RunningProcess for ChildProcess {
             .child
             .try_wait()
             .map_err(|error| InfraError::LaunchFailed(error.to_string()))?;
+        if let Some(job) = &self.job {
+            match job.active_processes() {
+                Ok(count) if count > 0 => return Ok(None),
+                Ok(_) => {}
+                Err(error) if status.is_some() => {
+                    tracing::warn!(operation = "job_tracking", error = %error, "Job query failed after root exit");
+                    self.tracking_error = Some(
+                        "No se pudo verificar la salida de todos los procesos del juego".into(),
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if self.shortcut
             && status.is_some()
             && self.started.elapsed() < std::time::Duration::from_secs(2)
@@ -74,24 +88,24 @@ impl RunningProcess for ChildProcess {
     fn stop(&mut self) -> Result<(), InfraError> {
         #[cfg(windows)]
         {
-            if self
+            if let Some(job) = &self.job {
+                job.terminate()?;
+            } else if self
                 .child
                 .try_wait()
                 .map_err(|error| InfraError::LaunchFailed(error.to_string()))?
-                .is_some()
+                .is_none()
             {
-                return Ok(());
-            }
-            let pid = self.child.id().to_string();
-            let taskkill = system_utility("taskkill.exe")?;
-            let output = Command::new(taskkill)
-                .args(["/PID", &pid, "/T", "/F"])
-                .output()
-                .map_err(|error| InfraError::LaunchFailed(error.to_string()))?;
-            if !output.status.success() {
-                return Err(InfraError::LaunchFailed(
-                    String::from_utf8_lossy(&output.stderr).into_owned(),
-                ));
+                let pid = self.child.id().to_string();
+                let output = Command::new(system_utility("taskkill.exe")?)
+                    .args(["/PID", &pid, "/T", "/F"])
+                    .output()
+                    .map_err(|error| InfraError::LaunchFailed(error.to_string()))?;
+                if !output.status.success() {
+                    return Err(InfraError::LaunchFailed(
+                        String::from_utf8_lossy(&output.stderr).into_owned(),
+                    ));
+                }
             }
             self.child
                 .wait()
@@ -104,9 +118,25 @@ impl RunningProcess for ChildProcess {
 #[cfg(windows)]
 impl GameLauncher for WindowsProcessLauncher {
     fn launch(&self, game: &Game) -> Result<Box<dyn RunningProcess>, InfraError> {
+        self.launch_with_cancel(
+            game,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+    }
+
+    fn launch_with_cancel(
+        &self,
+        game: &Game,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Box<dyn RunningProcess>, InfraError> {
         tracing::info!(operation = "launch", game_id = %game.id, argument_count = game.args.len(), "Starting game launch");
         let launch_warning = if game.open_steam_before_launch {
-            if let Err(warning) = crate::infra::steam_startup::ensure_started() {
+            if let Err(warning) =
+                crate::infra::steam_startup::ensure_started_cancelable(cancelled.clone())
+            {
+                if warning == "Inicio cancelado" {
+                    return Err(InfraError::Unsupported(warning));
+                }
                 tracing::warn!(operation = "steam_startup", game_id = %game.id, warning, "Steam startup could not be confirmed; continuing game launch");
                 Some(warning.to_string())
             } else {
@@ -115,6 +145,9 @@ impl GameLauncher for WindowsProcessLauncher {
         } else {
             None
         };
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(InfraError::Unsupported("Inicio cancelado".into()));
+        }
         if let GameSource::Steam { app_id } = &game.source {
             if *app_id == 0 {
                 return Err(InfraError::Unsupported(
@@ -164,6 +197,9 @@ impl GameLauncher for WindowsProcessLauncher {
         if let Some(directory) = working_dir {
             command.current_dir(directory);
         }
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(InfraError::Unsupported("Inicio cancelado".into()));
+        }
         let child = command.spawn().map_err(|error| {
             let probable_cause = match error.raw_os_error() {
                 Some(2 | 3) => "executable or working directory missing",
@@ -176,12 +212,30 @@ impl GameLauncher for WindowsProcessLauncher {
                 message: error.to_string(),
             }
         })?;
+        // Assignment follows CreateProcess via std::process::Command. A short race is accepted
+        // for the personal, non-adversarial threat model; hostile child processes are out of scope.
+        let (job, tracking_error) = match crate::infra::windows_job::ProcessJob::assign(&child) {
+            Ok(job) => (Some(job), None),
+            Err(error) => {
+                tracing::warn!(operation = "job_tracking", error = %error, "Job assignment failed; tracking root process only");
+                (
+                    None,
+                    Some("No se pudo seguir el árbol completo de procesos".into()),
+                )
+            }
+        };
+        let launch_warning = match (&launch_warning, &tracking_error) {
+            (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+            (Some(warning), None) | (None, Some(warning)) => Some(warning.clone()),
+            (None, None) => None,
+        };
         tracing::info!(operation = "launch", game_id = %game.id, process_id = child.id(), "Game process started");
         Ok(Box::new(ChildProcess {
             child,
+            job,
             started: std::time::Instant::now(),
             shortcut: extension == "lnk",
-            tracking_error: None,
+            tracking_error,
             launch_warning,
         }))
     }

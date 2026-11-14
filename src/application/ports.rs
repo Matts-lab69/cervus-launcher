@@ -4,6 +4,7 @@ use crate::domain::library::Library;
 use crate::infra::errors::InfraError;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::sync::{atomic::AtomicBool, Arc};
 use std::time::Duration;
 
 pub trait LibraryStore: Send + Sync {
@@ -38,4 +39,39 @@ pub trait RunningProcess: Send {
 
 pub trait GameLauncher: Send + Sync {
     fn launch(&self, game: &Game) -> Result<Box<dyn RunningProcess>, InfraError>;
+    fn launch_with_cancel(
+        &self,
+        game: &Game,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Box<dyn RunningProcess>, InfraError> {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(InfraError::Unsupported("Inicio cancelado".into()));
+        }
+        self.launch(game)
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use crate::domain::ids::GameId;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FakeLauncher(AtomicUsize);
+
+    impl GameLauncher for FakeLauncher {
+        fn launch(&self, _: &Game) -> Result<Box<dyn RunningProcess>, InfraError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(InfraError::Unsupported("fake".into()))
+        }
+    }
+
+    #[test]
+    fn cancellation_immediately_before_launch_skips_fake_launcher() {
+        let launcher = FakeLauncher(AtomicUsize::new(0));
+        let game = Game::new(GameId::random(), "Example", "example.exe".into()).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(true));
+        assert!(launcher.launch_with_cancel(&game, cancelled).is_err());
+        assert_eq!(launcher.0.load(Ordering::SeqCst), 0);
+    }
 }

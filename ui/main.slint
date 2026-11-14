@@ -46,6 +46,7 @@ export component MainWindow inherits Window {
     in property <int> search-store-index: 0;
     in property <int> total-games;
     in property <bool> loading;
+    in property <bool> steam-launching;
     in property <bool> benchmark-marker-enabled: false;
     in property <int> benchmark-expected-count: 0;
     in property <bool> busy;
@@ -221,6 +222,8 @@ export component MainWindow inherits Window {
                         }
                     }
                     HorizontalBox {
+                        if root.steam-launching: Text { text: "Iniciando Steam…"; color: Theme.text-muted; vertical-alignment: center; }
+                        if root.steam-launching: StyledButton { text: "Cancelar"; clicked => { root.action("cancel-launch", ""); } }
                         Toast { message: root.status; persistent: root.status-error; horizontal-stretch: 1; }
                         if root.save-pending && root.status-error: StyledButton {
                             text: Texts.retry-save; clicked => { root.action("retry-save", ""); }

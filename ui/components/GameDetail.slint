@@ -58,6 +58,10 @@ export component GameDetail inherits VerticalBox {
     StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
     StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
     if root.running: Text { text: Texts.running; color: Theme.success; }
+    HorizontalBox { padding: 0px; spacing: 8px;
+        StyledButton { text: "Crear accesos"; horizontal-stretch: 1; clicked => { root.action("create-shortcuts"); } }
+        StyledButton { text: "Quitar accesos"; horizontal-stretch: 1; clicked => { root.action("remove-shortcuts"); } }
+    }
     HorizontalBox {
         padding: 0px;
         height: 40px;

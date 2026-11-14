@@ -8,9 +8,12 @@ pub mod optibep_import;
 pub mod paths;
 pub mod process_launcher;
 pub mod sgdb_key;
+pub mod shortcuts;
 pub mod steam;
 pub mod steam_process;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod steam_startup;
 pub mod unity_detection;
 pub mod web_search;
+#[cfg(windows)]
+mod windows_job;
