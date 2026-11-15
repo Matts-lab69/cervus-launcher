@@ -13,6 +13,6 @@ screenshots/
 captures/
 backups/
 cache/
-OptiBep/
+/OptiBep/
 __pycache__/
 *.pyc

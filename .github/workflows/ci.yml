@@ -38,7 +38,14 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Include local OptiBep assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/x86_64-pc-windows-msvc/release/assets | Out-Null
+          Copy-Item -Recurse assets/optibep target/x86_64-pc-windows-msvc/release/assets/optibep
       - uses: actions/upload-artifact@v4
         with:
           name: cervus-windows-x64
-          path: target/x86_64-pc-windows-msvc/release/cervus-launcher.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/cervus-launcher.exe
+            target/x86_64-pc-windows-msvc/release/assets/optibep

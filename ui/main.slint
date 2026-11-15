@@ -43,6 +43,12 @@ export component MainWindow inherits Window {
     in property <string> detail-size: "";
     in property <string> detail-install-path: "";
     in property <string> detail-install-id: "";
+    in property <bool> optibep-enabled: false;
+    in property <bool> optibep-can-install: false;
+    in property <bool> optibep-installed: false;
+    in property <bool> optibep-busy: false;
+    in property <string> optibep-suggestion: "";
+    in-out property <int> optibep-variant: 0;
     in property <int> search-store-index: 0;
     in property <int> total-games;
     in property <bool> loading;
@@ -244,7 +250,15 @@ export component MainWindow inherits Window {
                         name: root.detail.name; initial: root.detail.initial; cover: root.detail.cover;
                         tint: root.detail.tint; source: root.detail.source; playtime: root.detail.playtime;
                         last-played: root.detail.last-played; error: root.detail.error;
-                        size: root.detail-size;
+                         size: root.detail-size;
+                         optibep-enabled: root.optibep-enabled;
+                         optibep-can-install: root.optibep-can-install;
+                         optibep-installed: root.optibep-installed;
+                         optibep-busy: root.optibep-busy;
+                         optibep-suggestion: root.optibep-suggestion;
+                         optibep-variant <=> root.optibep-variant;
+                         optibep-action(command, variant) => { root.action("optibep-" + command + ":" + variant, root.selected-id); }
+                         optibep-variant-changed(variant) => { root.action("optibep-variant:" + variant, root.selected-id); }
                         search-store-index: root.search-store-index;
                         search-store-changed(index) => { root.search-store-changed(index); }
                          missing: root.detail.missing; running: root.detail.running; favorite: root.detail.favorite;

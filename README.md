@@ -34,6 +34,14 @@ a compatible linker and Windows SDK; installing a Rust target alone is not
 enough to link a release. No such setup was installed in this checkout.
 Linux compilation does not provide Windows runtime validation.
 
+To distribute a standalone Windows build, copy `assets/optibep` to
+`assets/optibep` beside `cervus-launcher.exe`, preserving the four variant
+directories. CI includes these files in the Windows artifact. No payload is
+downloaded by the launcher. OptiBep installation changes files in the game's
+directory; backups and a recovery journal support reversal. Antivirus or
+anti-cheat software may prevent loading or prohibit modifications. Windows
+installation and recovery are not yet runtime-tested.
+
 Demo data is seeded only when no library file exists. Its three entries use
 demonstration executable paths; they are not bundled playable games. Use a
 separate portable data directory to avoid mixing demos with your real library.

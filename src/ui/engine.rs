@@ -20,11 +20,49 @@ pub struct UiEngine {
     sender: mpsc::Sender<Command>,
     dialogs: DialogAdapter,
     launch_tokens: HashMap<String, Arc<AtomicBool>>,
+    optibep_operations: HashMap<String, String>,
+    optibep_installed: HashMap<String, bool>,
+    optibep_variants: HashMap<String, i32>,
+    optibep_suggestions: HashMap<String, String>,
+    optibep_detected_variants: HashMap<String, Option<i32>>,
+    optibep_protected: std::collections::HashSet<String>,
+    optibep_detection_inflight: std::collections::HashSet<String>,
+    optibep_detection_target: Option<String>,
+    optibep_detection_generation: u64,
 }
 
 impl UiEngine {
     pub fn launching(&self) -> bool {
         !self.launch_tokens.is_empty()
+    }
+    pub fn optibep_busy(&self, id: &str) -> bool {
+        self.optibep_operations.contains_key(id)
+    }
+    pub fn optibep_installed(&self, id: &str) -> bool {
+        self.optibep_installed.get(id).copied().unwrap_or(false)
+    }
+    pub fn optibep_enabled(&self, id: &str) -> bool {
+        cfg!(windows) && self.optibep_installed(id)
+    }
+    pub fn optibep_can_install(&self, id: &str) -> bool {
+        cfg!(windows)
+            && !self.optibep_installed(id)
+            && !self.optibep_protected.contains(id)
+            && self
+                .optibep_detected_variants
+                .get(id)
+                .copied()
+                .flatten()
+                .is_some()
+    }
+    pub fn optibep_variant(&self, id: &str) -> i32 {
+        self.optibep_variants.get(id).copied().unwrap_or(0)
+    }
+    pub fn optibep_suggestion(&self, id: &str) -> &str {
+        self.optibep_suggestions
+            .get(id)
+            .map(String::as_str)
+            .unwrap_or("")
     }
     pub fn cancel_launch(&mut self) {
         for token in self.launch_tokens.values() {
@@ -46,6 +84,15 @@ impl UiEngine {
             launch_errors: HashMap::new(),
             dialogs: DialogAdapter::default(),
             launch_tokens: HashMap::new(),
+            optibep_operations: HashMap::new(),
+            optibep_installed: HashMap::new(),
+            optibep_variants: HashMap::new(),
+            optibep_suggestions: HashMap::new(),
+            optibep_detected_variants: HashMap::new(),
+            optibep_protected: std::collections::HashSet::new(),
+            optibep_detection_inflight: std::collections::HashSet::new(),
+            optibep_detection_target: None,
+            optibep_detection_generation: 0,
         }
     }
 
@@ -221,6 +268,13 @@ impl UiEngine {
                 self.controller.update_config(config)
             }
             Command::Launch(value) => {
+                if self.optibep_busy(&value) {
+                    self.controller.report_result(Err(
+                        "Espera a que termine la operación de OptiBep antes de iniciar el juego."
+                            .into(),
+                    ));
+                    return false;
+                }
                 if self.launch_tokens.contains_key(&value) {
                     self.controller
                         .report_result(Err("El juego ya se está iniciando".into()));
@@ -288,6 +342,68 @@ impl UiEngine {
                 }
                 return false;
             }
+            Command::OptiBep {
+                id,
+                action,
+                variant,
+            } => self.begin_optibep(&id, &action, variant),
+            Command::OptiBepCompleted { id, action, result } => {
+                self.optibep_operations.remove(&id);
+                if result.is_ok() {
+                    self.optibep_installed
+                        .insert(id.clone(), action == "install");
+                }
+                // A failed transaction can leave a recovery journal behind.
+                self.optibep_suggestions.remove(&id);
+                self.optibep_detected_variants.remove(&id);
+                self.optibep_detection_generation =
+                    self.optibep_detection_generation.wrapping_add(1);
+                self.optibep_detection_inflight.remove(&id);
+                self.controller.report_result(result);
+                return false;
+            }
+            Command::OptiBepDetectionCompleted {
+                id,
+                generation,
+                suggestion,
+                installed,
+                detected_variant,
+                protected,
+            } => {
+                self.optibep_detection_inflight.remove(&id);
+                let selected = self
+                    .controller
+                    .snapshot()
+                    .config
+                    .selected_game
+                    .unwrap_or_default();
+                if self.optibep_detection_target.as_deref() == Some(id.as_str())
+                    && selected == id
+                    && self.optibep_detection_generation == generation
+                {
+                    self.optibep_suggestions.insert(id.clone(), suggestion);
+                    self.optibep_installed.insert(id.clone(), installed);
+                    self.optibep_detected_variants
+                        .insert(id.clone(), detected_variant);
+                    if protected {
+                        self.optibep_protected.insert(id.clone());
+                    } else {
+                        self.optibep_protected.remove(&id);
+                    }
+                    if let Some(variant) = detected_variant {
+                        self.optibep_variants.insert(id, variant);
+                    }
+                }
+                return false;
+            }
+            Command::OptiBepVariantSelected { id, variant } => {
+                if (0..=3).contains(&variant)
+                    && self.optibep_detected_variants.get(&id).copied().flatten() == Some(variant)
+                {
+                    self.optibep_variants.insert(id, variant);
+                }
+                return false;
+            }
             Command::Stop(value) => {
                 let result = parse_id(&value).and_then(|id| self.controller.stop(&id));
                 match &result {
@@ -340,7 +456,9 @@ impl UiEngine {
                 return false;
             }
             Command::PrepareClose => {
-                if self.launching() {
+                if !self.optibep_operations.is_empty() {
+                    Err("Espera a que finalice la operación de OptiBep antes de cerrar.".into())
+                } else if self.launching() {
                     self.cancel_launch();
                     self.controller.checkpoint();
                     if !self.controller.has_pending_writes() {
@@ -358,6 +476,12 @@ impl UiEngine {
                 }
             }
             Command::Shutdown => {
+                if !self.optibep_operations.is_empty() {
+                    self.controller.report_result(Err(
+                        "No se puede cerrar durante una operación de OptiBep.".into(),
+                    ));
+                    return false;
+                }
                 self.cancel_launch();
                 self.controller.shutdown();
                 return false;
@@ -377,6 +501,185 @@ impl UiEngine {
         }
         self.controller.report_result(result);
         false
+    }
+
+    fn begin_optibep(&mut self, value: &str, action: &str, variant: i32) -> Result<(), String> {
+        if cfg!(not(windows)) {
+            return Err("OptiBep solo está disponible en Windows.".into());
+        }
+        if action != "install" && action != "uninstall" {
+            return Err("Operación OptiBep no válida.".into());
+        }
+        let id = parse_id(value)?;
+        if self.optibep_busy(value) {
+            return Err("Ya hay una operación OptiBep para este juego.".into());
+        }
+        let snapshot = self.controller.snapshot();
+        if snapshot.running.iter().any(|running| running == &id) {
+            return Err("No se puede modificar OptiBep mientras el juego está activo.".into());
+        }
+        if self.launch_tokens.contains_key(value) {
+            return Err(
+                "Espera a que finalice el inicio de Steam antes de modificar OptiBep.".into(),
+            );
+        }
+        let game = snapshot
+            .library
+            .and_then(|library| library.find(&id).cloned())
+            .ok_or(crate::ui::copy::GAME_NOT_FOUND)?;
+        let has_journal = has_install_journal(&game.executable);
+        if action == "install" {
+            if self.optibep_protected.contains(value) {
+                return Err("Instalación protegida: posible anticheat o Game Pass.".into());
+            }
+            let detected = self.optibep_detected_variants.get(value).copied().flatten();
+            if detected.is_none() || detected != Some(variant) {
+                return Err("No se puede instalar sin detectar Unity, backend, arquitectura y la variante exacta.".into());
+            }
+        } else if !has_journal {
+            return Err("No hay journal de OptiBep para recuperar o desinstalar.".into());
+        }
+        let executable = game.executable;
+        #[cfg(not(windows))]
+        let _ = (&executable, variant);
+        let sender = self.sender.clone();
+        self.optibep_operations
+            .insert(value.to_owned(), action.to_owned());
+        let operation_id = value.to_owned();
+        let operation = action.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("cervus-optibep".into())
+            .spawn(move || {
+                #[cfg(windows)]
+                let result: Result<(), String> = (|| {
+                    use crate::infra::optibep_import::Variant;
+                    let variant = match variant {
+                        1 => Variant::Mono64,
+                        2 => Variant::Il2Cpp32,
+                        3 => Variant::Il2Cpp64,
+                        _ => Variant::Mono32,
+                    };
+                    if operation == "install" {
+                        let assets_root = std::env::current_exe()
+                            .ok()
+                            .and_then(|launcher| {
+                                launcher
+                                    .parent()
+                                    .map(|parent| parent.join("assets").join("optibep"))
+                            })
+                            .filter(|path| path.is_dir())
+                            .or_else(|| {
+                                std::env::current_dir()
+                                    .ok()
+                                    .map(|cwd| cwd.join("assets").join("optibep"))
+                            })
+                            .ok_or_else(|| {
+                                "No se encontraron los assets locales de OptiBep.".to_owned()
+                            })?;
+                        crate::infra::optibep_import::install_variant(
+                            &executable,
+                            &assets_root,
+                            variant,
+                            false,
+                        )
+                        .map(|_| ())
+                        .map_err(|error| format!("{error:?}"))
+                    } else {
+                        use crate::infra::optibep_import::RecoveryStatus;
+                        match crate::infra::optibep_import::recover_installation(&executable, false)
+                            .map_err(|error| format!("{error:?}"))?
+                        {
+                            RecoveryStatus::Installed => {
+                                crate::infra::optibep_import::uninstall(&executable, false)
+                                    .map_err(|error| format!("{error:?}"))
+                            }
+                            RecoveryStatus::RolledBack | RecoveryStatus::Uninstalled => Ok(()),
+                            RecoveryStatus::NoTransaction => {
+                                Err("No hay instalación de OptiBep.".into())
+                            }
+                        }
+                    }
+                })();
+                #[cfg(not(windows))]
+                let result: Result<(), String> =
+                    Err("OptiBep solo está disponible en Windows.".into());
+                let _ = sender.send(Command::OptiBepCompleted {
+                    id: operation_id,
+                    action: operation,
+                    result,
+                });
+            });
+        if let Err(error) = spawned {
+            self.optibep_operations.remove(value);
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn request_selected_optibep_detection(&mut self) {
+        let snapshot = self.controller.snapshot();
+        let selected_id = snapshot.config.selected_game.unwrap_or_default();
+        if selected_id.is_empty() {
+            self.optibep_detection_target = None;
+            return;
+        }
+        if self.optibep_detection_target.as_deref() != Some(selected_id.as_str()) {
+            self.optibep_detection_generation = self.optibep_detection_generation.wrapping_add(1);
+            self.optibep_detection_target = Some(selected_id.clone());
+        }
+        if self.optibep_detection_target.as_deref() == Some(selected_id.as_str())
+            && (self.optibep_suggestions.contains_key(&selected_id)
+                || self.optibep_detection_inflight.contains(&selected_id))
+        {
+            return;
+        }
+        let Ok(id) = parse_id(&selected_id) else {
+            return;
+        };
+        let Some(game) = snapshot
+            .library
+            .and_then(|library| library.find(&id).cloned())
+        else {
+            return;
+        };
+        self.optibep_suggestions.remove(&selected_id);
+        self.optibep_detected_variants.remove(&selected_id);
+        self.optibep_protected.remove(&selected_id);
+        self.optibep_detection_inflight.insert(selected_id.clone());
+        let sender = self.sender.clone();
+        let game_id = selected_id.clone();
+        let generation = self.optibep_detection_generation;
+        let spawned = std::thread::Builder::new()
+            .name("cervus-optibep-detect".into())
+            .spawn(move || {
+                let detected = crate::infra::unity_detection::detect_unity_in_directory(
+                    &game.install_dir,
+                    &game.executable,
+                );
+                let (suggestion, detected_variant) = match detected {
+                    Ok(detection) => {
+                        let variant = exact_variant(&detection);
+                        let text = unity_suggestion(detection);
+                        (text, variant)
+                    }
+                    Err(_) => ("Detección incierta: no instales a ciegas.".into(), None),
+                };
+                let protected = is_optibep_protected(&game.name, &game.install_dir, &game.notes);
+                let installed = has_install_journal(&game.executable);
+                let _ = sender.send(Command::OptiBepDetectionCompleted {
+                    id: game_id,
+                    generation,
+                    suggestion,
+                    installed,
+                    detected_variant,
+                    protected,
+                });
+            });
+        if spawned.is_err() {
+            self.optibep_detection_inflight.remove(&selected_id);
+            self.optibep_suggestions
+                .insert(selected_id, "No se pudo iniciar la detección.".into());
+        }
     }
 
     fn validate(&mut self) {
@@ -639,6 +942,89 @@ fn parse_id(value: &str) -> Result<GameId, String> {
     GameId::parse(value).map_err(|e| e.to_string())
 }
 
+fn unity_suggestion(detection: crate::infra::unity_detection::UnityDetection) -> String {
+    use crate::infra::unity_detection::{PeMachine, UnityScriptingBackend};
+    if !detection.is_unity {
+        return "No se detectó Unity".into();
+    }
+    let architecture = match detection.player_machine {
+        Some(PeMachine::X86) => "32-bit",
+        Some(PeMachine::X64) => "64-bit",
+        Some(PeMachine::Other(_)) => "arquitectura no compatible",
+        None => "arquitectura desconocida",
+    };
+    let backend = match detection.scripting_backend {
+        UnityScriptingBackend::Mono => "Mono",
+        UnityScriptingBackend::Il2Cpp => "IL2CPP",
+        UnityScriptingBackend::Unknown => "backend desconocido",
+    };
+    if !detection.is_unity
+        || detection.scripting_backend == UnityScriptingBackend::Unknown
+        || detection.player_machine.is_none()
+        || matches!(detection.player_machine, Some(PeMachine::Other(_)))
+    {
+        return format!("Detección incierta: {backend} · {architecture}. No instales a ciegas.");
+    }
+    format!("Unity confirmado: {backend} · {architecture}")
+}
+
+fn exact_variant(detection: &crate::infra::unity_detection::UnityDetection) -> Option<i32> {
+    use crate::infra::unity_detection::{PeMachine, UnityScriptingBackend};
+    if !detection.is_unity {
+        return None;
+    }
+    let is_64 = match detection.player_machine {
+        Some(PeMachine::X64) => true,
+        Some(PeMachine::X86) => false,
+        _ => return None,
+    };
+    match detection.scripting_backend {
+        UnityScriptingBackend::Mono => Some(if is_64 { 1 } else { 0 }),
+        UnityScriptingBackend::Il2Cpp => Some(if is_64 { 3 } else { 2 }),
+        UnityScriptingBackend::Unknown => None,
+    }
+}
+
+fn is_optibep_protected(name: &str, install_dir: &Path, notes: &str) -> bool {
+    let haystack = format!("{} {} {}", name, install_dir.display(), notes).to_ascii_lowercase();
+    [
+        "anti-cheat",
+        "anticheat",
+        "easy anti-cheat",
+        "easyanticheat",
+        "battleye",
+        "game pass",
+        "xboxgames",
+        "windowsapps",
+        "gamingservices",
+    ]
+    .iter()
+    .any(|marker| haystack.contains(marker))
+}
+
+fn has_install_journal(executable: &Path) -> bool {
+    const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
+    let Some(journal) = executable
+        .parent()
+        .map(|root| root.join(".optibep-install.json"))
+    else {
+        return false;
+    };
+    let Ok(metadata) = std::fs::symlink_metadata(&journal) else {
+        return false;
+    };
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() > MAX_JOURNAL_BYTES
+    {
+        return false;
+    }
+    std::fs::read(journal)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|value| value.get("files").is_some_and(serde_json::Value::is_array))
+}
+
 #[cfg(windows)]
 fn open_directory(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
@@ -663,11 +1049,22 @@ mod tests {
     use crate::application::controller::AppController;
     use crate::application::ports::{GameLauncher, LibraryStore, RunningProcess};
     use crate::domain::game::Game;
+    use crate::domain::ids::GameId;
     use crate::infra::errors::InfraError;
     use crate::infra::library_store::MemoryLibraryStore;
     use crate::ui::controller_worker::ControllerCommand;
+    use std::path::Path;
     use std::process::ExitStatus;
     use std::sync::{mpsc, Arc};
+
+    fn test_engine() -> UiEngine {
+        let store: Arc<dyn LibraryStore> =
+            Arc::new(MemoryLibraryStore::new(None, AppConfig::new()));
+        let mut controller = AppController::new(store.clone(), Arc::new(NoopLauncher));
+        controller.load();
+        let (sender, _receiver) = mpsc::channel();
+        UiEngine::new(controller, store, std::env::temp_dir(), sender)
+    }
 
     struct NoopLauncher;
     struct NoopProcess;
@@ -705,5 +1102,112 @@ mod tests {
         let after = engine.controller.snapshot();
         assert_eq!(after.status, before.status);
         assert_eq!(engine.controller.has_pending_writes(), pending_before);
+    }
+
+    #[test]
+    fn launch_and_prepare_close_are_guarded_while_optibep_transaction_is_active() {
+        let mut engine = test_engine();
+        let game = Game::new(GameId::random(), "Unit test", "/not-used/game.exe".into()).unwrap();
+        let id = game.id.to_string();
+        engine.controller.add(game).unwrap();
+        engine
+            .optibep_operations
+            .insert(id.clone(), "install".into());
+
+        assert!(!engine.handle(ControllerCommand::Launch(id.clone())));
+        assert!(!engine.launching());
+        assert!(engine
+            .controller
+            .snapshot()
+            .status
+            .unwrap()
+            .contains("OptiBep"));
+
+        assert!(!engine.handle(ControllerCommand::PrepareClose));
+        assert!(engine.optibep_busy(&id));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn optibep_operation_is_disabled_on_non_windows() {
+        let mut engine = test_engine();
+        let error = engine.begin_optibep("unused", "install", 0).unwrap_err();
+        assert!(error.contains("Windows"));
+    }
+
+    #[test]
+    fn unity_suggestion_includes_detected_backend_and_pe_architecture() {
+        let suggestion = super::unity_suggestion(crate::infra::unity_detection::UnityDetection {
+            is_unity: true,
+            scripting_backend: crate::infra::unity_detection::UnityScriptingBackend::Il2Cpp,
+            player_machine: Some(crate::infra::unity_detection::PeMachine::X64),
+        });
+        assert_eq!(suggestion, "Unity confirmado: IL2CPP · 64-bit");
+        assert_eq!(
+            super::exact_variant(&crate::infra::unity_detection::UnityDetection {
+                is_unity: true,
+                scripting_backend: crate::infra::unity_detection::UnityScriptingBackend::Mono,
+                player_machine: Some(crate::infra::unity_detection::PeMachine::X86),
+            }),
+            Some(0)
+        );
+        assert_eq!(
+            super::exact_variant(&crate::infra::unity_detection::UnityDetection {
+                is_unity: true,
+                scripting_backend: crate::infra::unity_detection::UnityScriptingBackend::Unknown,
+                player_machine: Some(crate::infra::unity_detection::PeMachine::X64),
+            }),
+            None
+        );
+        assert!(
+            super::unity_suggestion(crate::infra::unity_detection::UnityDetection {
+                is_unity: true,
+                scripting_backend: crate::infra::unity_detection::UnityScriptingBackend::Unknown,
+                player_machine: None,
+            })
+            .to_ascii_lowercase()
+            .contains("no instales a ciegas")
+        );
+    }
+
+    #[test]
+    fn likely_anticheat_and_game_pass_titles_are_protected() {
+        assert!(super::is_optibep_protected(
+            "Example with Easy Anti-Cheat",
+            Path::new("C:/Games"),
+            ""
+        ));
+        assert!(super::is_optibep_protected(
+            "Example",
+            Path::new("C:/XboxGames/Game"),
+            ""
+        ));
+        assert!(!super::is_optibep_protected(
+            "Example",
+            Path::new("C:/Games"),
+            ""
+        ));
+    }
+
+    #[test]
+    fn installed_state_includes_an_empty_interrupted_install_journal() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("sample.exe");
+        std::fs::write(&executable, b"not a real executable").unwrap();
+        assert!(!super::has_install_journal(&executable));
+        std::fs::write(
+            directory.path().join(".optibep-install.json"),
+            br#"{"files":[{}]}"#,
+        )
+        .unwrap();
+        assert!(super::has_install_journal(&executable));
+        std::fs::write(
+            directory.path().join(".optibep-install.json"),
+            br#"{"phase":"Installing","files":[]}"#,
+        )
+        .unwrap();
+        assert!(super::has_install_journal(&executable));
+        std::fs::write(directory.path().join(".optibep-install.json"), b"invalid").unwrap();
+        assert!(!super::has_install_journal(&executable));
     }
 }

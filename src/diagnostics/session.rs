@@ -5,6 +5,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 const SEGMENT_BYTES: u64 = 5 * 1024 * 1024;
 pub(super) type ClearRequest = Arc<Mutex<Option<(Vec<u8>, mpsc::SyncSender<bool>)>>>;
+pub(super) type FlushRequest = Arc<Mutex<Vec<(Vec<u8>, mpsc::SyncSender<bool>)>>>;
 
 pub(super) struct SessionWriter {
     directory: PathBuf,
@@ -14,10 +15,25 @@ pub(super) struct SessionWriter {
     file: File,
     bytes: u64,
     clear_request: ClearRequest,
+    flush_request: FlushRequest,
 }
 
 impl SessionWriter {
-    pub(super) fn new(directory: &Path, clear_request: ClearRequest) -> io::Result<Self> {
+    pub(super) fn record_panic(directory: &Path, record: &str) -> io::Result<()> {
+        let mut writer = Self::new(
+            directory,
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(Vec::new())),
+        )?;
+        writer.write_all(record.as_bytes())?;
+        writer.flush()
+    }
+
+    pub(super) fn new(
+        directory: &Path,
+        clear_request: ClearRequest,
+        flush_request: FlushRequest,
+    ) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
         let session = uuid::Uuid::new_v4().to_string();
         let (path, file) = create_segment(directory, &session, 0)?;
@@ -29,6 +45,7 @@ impl SessionWriter {
             file,
             bytes: 0,
             clear_request,
+            flush_request,
         };
         let _ = super::retention::prune(&writer.directory, Some(&writer.path));
         Ok(writer)
@@ -61,6 +78,17 @@ fn create_segment(directory: &Path, session: &str, index: u32) -> io::Result<(Pa
 
 impl Write for SessionWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let flush = self.flush_request.lock().ok().and_then(|mut slot| {
+            slot.iter()
+                .position(|(marker, _)| marker == bytes)
+                .map(|index| slot.remove(index))
+        });
+        if let Some((_, reply)) = flush {
+            let result = self.file.flush();
+            let _ = reply.send(result.is_ok());
+            result?;
+            return Ok(bytes.len());
+        }
         let request = self.clear_request.lock().ok().and_then(|mut slot| {
             if slot.as_ref().is_some_and(|(marker, _)| marker == bytes) {
                 slot.take()
@@ -76,7 +104,7 @@ impl Write for SessionWriter {
             result?;
             return Ok(bytes.len());
         }
-        if bytes.starts_with(b"cervus-clear-") {
+        if is_orphaned_clear_marker(bytes) {
             return Ok(bytes.len());
         }
         if bytes.is_empty() {
@@ -96,6 +124,16 @@ impl Write for SessionWriter {
     }
 }
 
+fn is_orphaned_clear_marker(bytes: &[u8]) -> bool {
+    let Ok(value) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let Some(id) = value.strip_prefix("cervus-clear-") else {
+        return false;
+    };
+    uuid::Uuid::parse_str(id).is_ok() && uuid::Uuid::parse_str(id).unwrap().to_string() == id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,7 +141,12 @@ mod tests {
     #[test]
     fn session_rotates_before_a_segment_exceeds_the_limit() {
         let dir = tempfile::tempdir().unwrap();
-        let mut writer = SessionWriter::new(dir.path(), Arc::new(Mutex::new(None))).unwrap();
+        let mut writer = SessionWriter::new(
+            dir.path(),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(Vec::new())),
+        )
+        .unwrap();
         writer
             .write_all(&vec![b'x'; SEGMENT_BYTES as usize])
             .unwrap();
@@ -121,7 +164,12 @@ mod tests {
     fn deletion_waits_for_queued_messages_before_marker() {
         let dir = tempfile::tempdir().unwrap();
         let request = Arc::new(Mutex::new(None));
-        let mut writer = SessionWriter::new(dir.path(), request.clone()).unwrap();
+        let mut writer = SessionWriter::new(
+            dir.path(),
+            request.clone(),
+            Arc::new(Mutex::new(Vec::new())),
+        )
+        .unwrap();
         let (sender, receiver) = mpsc::sync_channel(1);
         *request.lock().unwrap() = Some((b"clear-marker".to_vec(), sender));
         writer.write_all(b"old message\n").unwrap();
@@ -132,5 +180,81 @@ mod tests {
         writer.flush().unwrap();
         let content = fs::read_to_string(&writer.path).unwrap();
         assert_eq!(content, "new message\n");
+    }
+
+    #[test]
+    fn nonblocking_flush_marker_acknowledges_persisted_prior_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let flush_request = Arc::new(Mutex::new(Vec::new()));
+        let output = SessionWriter::new(
+            dir.path(),
+            Arc::new(Mutex::new(None)),
+            flush_request.clone(),
+        )
+        .unwrap();
+        let (writer, _guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(8)
+            .lossy(false)
+            .finish(output);
+        let mut sender = writer.clone();
+        sender.write_all(b"message before barrier\n").unwrap();
+        let marker = b"flush-test-marker".to_vec();
+        let (reply, ack) = mpsc::sync_channel(1);
+        flush_request.lock().unwrap().push((marker.clone(), reply));
+        sender.write_all(&marker).unwrap();
+        assert!(ack.recv_timeout(std::time::Duration::from_secs(2)).unwrap());
+        let log = fs::read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(fs::read_to_string(log).unwrap(), "message before barrier\n");
+    }
+
+    #[test]
+    fn only_uuid_shaped_orphan_clear_markers_are_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = SessionWriter::new(
+            dir.path(),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(Vec::new())),
+        )
+        .unwrap();
+        writer
+            .write_all(b"cervus-clear-this-is-user-text\n")
+            .unwrap();
+        writer
+            .write_all(format!("cervus-clear-{}", uuid::Uuid::new_v4()).as_bytes())
+            .unwrap();
+        writer.flush().unwrap();
+        assert_eq!(
+            fs::read_to_string(writer.path).unwrap(),
+            "cervus-clear-this-is-user-text\n"
+        );
+    }
+
+    #[test]
+    fn concurrent_flush_markers_are_acknowledged_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let mut writer =
+            SessionWriter::new(dir.path(), Arc::new(Mutex::new(None)), requests.clone()).unwrap();
+        let (first_tx, first_rx) = mpsc::sync_channel(1);
+        let (second_tx, second_rx) = mpsc::sync_channel(1);
+        *requests.lock().unwrap() = vec![
+            (b"flush-one".to_vec(), first_tx),
+            (b"flush-two".to_vec(), second_tx),
+        ];
+        writer.write_all(b"before\n").unwrap();
+        writer.write_all(b"flush-one").unwrap();
+        writer.write_all(b"flush-two").unwrap();
+        assert!(first_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap());
+        assert!(second_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap());
+        assert_eq!(fs::read_to_string(writer.path).unwrap(), "before\n");
     }
 }

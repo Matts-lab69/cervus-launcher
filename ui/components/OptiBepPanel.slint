@@ -1,0 +1,69 @@
+import { VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { StyledButton } from "StyledButton.slint";
+import { StyledSelector } from "StyledSelector.slint";
+
+export component OptiBepPanel inherits Rectangle {
+    in-out property <int> variant: 0;
+    in property <string> detection-suggestion: "";
+    in property <bool> installed: false;
+    in property <bool> busy: false;
+    in property <bool> game-running: false;
+    in property <bool> enabled: false;
+    in property <bool> can-install: false;
+    callback action(string, int);
+    callback variant-changed(int);
+    preferred-height: 300px;
+    min-height: 300px;
+    max-height: 300px;
+
+    background: Theme.surface-glass;
+    border-color: Theme.border-glass;
+    border-width: 1px;
+    border-radius: Theme.radius-card;
+
+    VerticalBox {
+        x: 16px; y: 16px;
+        width: max(0px, parent.width - 32px);
+        height: max(0px, parent.height - 32px);
+        padding: 0px;
+        spacing: 12px;
+
+        Text { text: "OptiBep"; color: Theme.text; font-size: 1.15rem; font-weight: 700; }
+        Text { text: "La variante se fija según Unity, backend y arquitectura detectados."; color: Theme.text-muted; wrap: word-wrap; }
+
+        StyledSelector {
+            model: ["Mono 32-bit", "Mono 64-bit", "IL2CPP 32-bit", "IL2CPP 64-bit"];
+            current-index <=> root.variant;
+            accessible-name: "Variante OptiBep";
+            horizontal-stretch: 1;
+            selected => { root.variant-changed(self.current-index); }
+        }
+
+        Text {
+            text: root.detection-suggestion == "" ? "Detección sugerida: sin sugerencia" : "Detección sugerida: " + root.detection-suggestion;
+            color: Theme.text-muted; wrap: word-wrap;
+        }
+        Text {
+            text: root.installed ? "Estado: instalado o recuperación pendiente" : "Estado: no instalado";
+            color: root.installed ? Theme.success : Theme.text-muted;
+            font-weight: 600;
+        }
+        HorizontalBox {
+            padding: 0px; spacing: 8px;
+                StyledButton {
+                    text: root.busy ? "Trabajando…" : "Instalar"; accent: true; enabled: root.enabled && root.can-install && !root.busy && !root.installed && !root.game-running;
+                clicked => { root.action("install", root.variant); }
+            }
+                StyledButton {
+                    text: "Desinstalar"; destructive: true; enabled: root.enabled && !root.busy && root.installed && !root.game-running;
+                clicked => { root.action("uninstall", root.variant); }
+            }
+        }
+        Text {
+            text: "Anticheat puede bloquear o penalizar modificaciones. Game Pass y WindowsApps están protegidos. No instales sin detección concluyente.";
+            color: Theme.text-muted; wrap: word-wrap;
+        }
+        Text { text: "Pulsa F6 dentro del juego para abrir OptiBep."; color: Theme.text-muted; wrap: word-wrap; }
+    }
+}

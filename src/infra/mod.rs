@@ -5,6 +5,7 @@ pub mod library_store;
 pub mod library_toml;
 pub mod optibep_diagnostics;
 pub mod optibep_import;
+pub mod optibep_process;
 pub mod paths;
 pub mod process_launcher;
 pub mod sgdb_key;

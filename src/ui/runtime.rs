@@ -89,6 +89,7 @@ fn run_worker(
     seed_demo(&mut controller, &dirs);
     let artwork_worker = crate::ui::artwork_worker::ArtworkWorker::start(sender.clone());
     let mut engine = UiEngine::new(controller, store, dirs.data_dir, sender);
+    engine.request_selected_optibep_detection();
     let mut media = crate::ui::media_coordinator::MediaCoordinator::new(engine.data_dir.clone());
     media.refresh(&engine.controller.snapshot());
     let mut last_diagnostic = None;
@@ -115,6 +116,7 @@ fn run_worker(
                     });
                     break;
                 }
+                engine.request_selected_optibep_detection();
                 request_selected_artwork(&engine, &artwork_worker);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => engine.controller.tick(),
@@ -133,6 +135,9 @@ fn run_worker(
 }
 
 fn request_selected_artwork(engine: &UiEngine, worker: &crate::ui::artwork_worker::ArtworkWorker) {
+    if !automatic_artwork_requests_enabled() {
+        return;
+    }
     let snapshot = engine.controller.snapshot();
     let selected = snapshot.config.selected_game.as_deref().and_then(|id| {
         snapshot
@@ -147,6 +152,10 @@ fn request_selected_artwork(engine: &UiEngine, worker: &crate::ui::artwork_worke
             worker.enqueue(game.id, game.name.clone(), engine.data_dir.clone());
         }
     }
+}
+
+const fn automatic_artwork_requests_enabled() -> bool {
+    false
 }
 
 fn startup_config(
@@ -207,6 +216,13 @@ fn publish(
     let data_path = engine.data_dir.to_string_lossy().into_owned();
     let pending_writes = engine.controller.has_pending_writes();
     let steam_launching = engine.launching();
+    let selected_optibep_id = snapshot.config.selected_game.clone().unwrap_or_default();
+    let optibep_busy = engine.optibep_busy(&selected_optibep_id);
+    let optibep_installed = engine.optibep_installed(&selected_optibep_id);
+    let optibep_enabled = engine.optibep_enabled(&selected_optibep_id);
+    let optibep_can_install = engine.optibep_can_install(&selected_optibep_id);
+    let optibep_suggestion = engine.optibep_suggestion(&selected_optibep_id).to_owned();
+    let optibep_variant = engine.optibep_variant(&selected_optibep_id);
     let media_generation = media.generation();
     let media_keys = media.keys();
     let rejected_ids = media.rejected_ids();
@@ -237,6 +253,12 @@ fn publish(
         });
         view::apply_workflow(&ui, &workflow);
         ui.set_steam_launching(steam_launching);
+        ui.set_optibep_enabled(optibep_enabled);
+        ui.set_optibep_can_install(optibep_can_install);
+        ui.set_optibep_busy(optibep_busy);
+        ui.set_optibep_installed(optibep_installed);
+        ui.set_optibep_suggestion(optibep_suggestion.into());
+        ui.set_optibep_variant(optibep_variant);
     });
 }
 
@@ -244,6 +266,11 @@ fn publish(
 mod tests {
     use super::{startup_config, sync_search_for_command};
     use crate::ui::controller_worker::ControllerCommand;
+
+    #[test]
+    fn automatic_artwork_requests_are_disabled() {
+        assert!(!super::automatic_artwork_requests_enabled());
+    }
 
     #[test]
     fn retry_load_syncs_search_but_regular_commands_do_not() {

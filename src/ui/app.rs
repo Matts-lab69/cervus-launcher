@@ -347,6 +347,23 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             "open-game-folder" => Some(ControllerCommand::OpenFolder(Some(value))),
             "search-game" => Some(ControllerCommand::OpenSearch(value)),
+            action if action.starts_with("optibep-") => {
+                let mut parts = action[8..].split(':');
+                let operation = parts.next().unwrap_or_default().to_owned();
+                let variant = parts
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                if operation == "variant" {
+                    Some(ControllerCommand::OptiBepVariantSelected { id: value, variant })
+                } else {
+                    Some(ControllerCommand::OptiBep {
+                        id: value,
+                        action: operation,
+                        variant,
+                    })
+                }
+            }
             "create-shortcuts" => Some(ControllerCommand::ShortcutAction {
                 id: value,
                 remove: false,

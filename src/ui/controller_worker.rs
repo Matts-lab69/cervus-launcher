@@ -59,6 +59,28 @@ pub enum ControllerCommand {
         String,
         Result<Box<dyn crate::application::ports::RunningProcess>, String>,
     ),
+    OptiBep {
+        id: String,
+        action: String,
+        variant: i32,
+    },
+    OptiBepCompleted {
+        id: String,
+        action: String,
+        result: Result<(), String>,
+    },
+    OptiBepDetectionCompleted {
+        id: String,
+        generation: u64,
+        suggestion: String,
+        installed: bool,
+        detected_variant: Option<i32>,
+        protected: bool,
+    },
+    OptiBepVariantSelected {
+        id: String,
+        variant: i32,
+    },
     Stop(String),
     OpenFolder(Option<String>),
     OpenSearch(String),

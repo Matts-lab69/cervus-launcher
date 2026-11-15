@@ -4,6 +4,7 @@ import { StyledButton } from "StyledButton.slint";
 import { Texts } from "../texts.slint";
 import { IconButton } from "IconButton.slint";
 import { StyledSelector } from "StyledSelector.slint";
+import { OptiBepPanel } from "OptiBepPanel.slint";
 
 export component GameDetail inherits VerticalBox {
     in property <string> name;
@@ -19,9 +20,17 @@ export component GameDetail inherits VerticalBox {
     in property <bool> missing;
     in property <bool> running;
     in property <bool> favorite;
+    in property <bool> optibep-enabled: false;
+    in property <bool> optibep-can-install: false;
+    in property <bool> optibep-installed: false;
+    in property <bool> optibep-busy: false;
+    in property <string> optibep-suggestion: "";
+    in-out property <int> optibep-variant: 0;
     in-out property <int> search-store-index: 0;
     callback action(string);
     callback search-store-changed(int);
+    callback optibep-action(string, int);
+    callback optibep-variant-changed(int);
     callback close-requested();
     padding: 16px; spacing: 8px; alignment: start;
     HorizontalBox {
@@ -48,6 +57,17 @@ export component GameDetail inherits VerticalBox {
     }
     if root.missing: Text { text: Texts.file-missing; color: Theme.warning; wrap: word-wrap; }
     if root.error != "": Text { text: root.error; color: Theme.error; wrap: word-wrap; }
+    OptiBepPanel {
+        variant <=> root.optibep-variant;
+        installed: root.optibep-installed;
+        detection-suggestion: root.optibep-suggestion;
+        busy: root.optibep-busy;
+        game-running: root.running;
+        enabled: root.optibep-enabled;
+        can-install: root.optibep-can-install;
+        action(command, variant) => { root.optibep-action(command, variant); }
+        variant-changed(variant) => { root.optibep-variant-changed(variant); }
+    }
     Text { text: "Buscar en tienda"; color: Theme.secondary; }
     StyledSelector {
         model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"];

@@ -29,6 +29,8 @@ type ClearRequest = session::ClearRequest;
 static CLEAR_REQUEST: OnceLock<ClearRequest> = OnceLock::new();
 #[cfg(windows)]
 static NON_BLOCKING: OnceLock<tracing_appender::non_blocking::NonBlocking> = OnceLock::new();
+#[cfg(windows)]
+static FLUSH_REQUEST: OnceLock<session::FlushRequest> = OnceLock::new();
 
 pub fn initialize_tracing(
 ) -> Result<tracing_appender::non_blocking::WorkerGuard, Box<dyn std::error::Error + Send + Sync>> {
@@ -204,7 +206,12 @@ fn tracing_output() -> std::io::Result<Box<dyn Write + Send>> {
     let request = CLEAR_REQUEST
         .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(None)))
         .clone();
-    Ok(Box::new(session::SessionWriter::new(&directory, request)?))
+    let flush = FLUSH_REQUEST
+        .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(None)))
+        .clone();
+    Ok(Box::new(session::SessionWriter::new(
+        &directory, request, flush,
+    )?))
 }
 
 #[cfg(windows)]
@@ -271,13 +278,86 @@ pub fn log_error(message: &str) {
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         crash::record(info);
-        tracing::error!(message = %format!("PANIC: {info}"));
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let location = info
+            .location()
+            .map(|location| {
+                format!(
+                    "{}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                )
+            })
+            .unwrap_or_else(|| "unknown".to_owned());
+        #[cfg(windows)]
+        {
+            let panic_record =
+                sanitized_panic_record(&info.to_string(), &location, &backtrace.to_string());
+            if let Ok(directory) = logs_directory() {
+                let _ = session::SessionWriter::record_panic(&directory, &panic_record);
+            }
+        }
+        tracing::error!(
+            panic = %info,
+            location = %location,
+            backtrace = %backtrace,
+            "Application panic"
+        );
+        flush_panic_logs();
         let _ = rfd::MessageDialog::new()
             .set_title(crate::ui::copy::PANIC_TITLE)
             .set_description(crate::ui::copy::PANIC_MESSAGE)
             .set_level(rfd::MessageLevel::Error)
             .show();
     }));
+}
+
+#[cfg(any(windows, test))]
+fn sanitized_panic_record(message: &str, location: &str, backtrace: &str) -> String {
+    let profile =
+        directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_string_lossy().into_owned());
+    let secrets = environment_secrets();
+    let record = format!("PANIC: {message}\nLocation: {location}\nBacktrace: {backtrace}");
+    let sanitized = redaction::redact_multiline(&record, profile.as_deref(), &secrets);
+    sanitized.chars().take(8192).collect::<String>()
+}
+
+fn flush_panic_logs() {
+    #[cfg(windows)]
+    if let Some(writer) = NON_BLOCKING.get() {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let Some(request) = FLUSH_REQUEST.get() else {
+            return;
+        };
+        let Ok(mut slot) = request.lock() else {
+            return;
+        };
+        let marker = format!("cervus-flush-{}", uuid::Uuid::new_v4()).into_bytes();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        slot.push((marker.clone(), sender));
+        drop(slot);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut non_blocking = writer.clone();
+        loop {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let dropped = writer.error_counter().dropped_lines();
+            let _ = non_blocking.write_all(&marker);
+            if writer.error_counter().dropped_lines() == dropped {
+                match receiver.recv_timeout(Duration::from_millis(100)) {
+                    Ok(_) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+        }
+        if let Ok(mut slot) = request.lock() {
+            slot.retain(|(pending, _)| pending != &marker);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -302,5 +382,28 @@ mod tests {
         let contents = fs::read_to_string(path).unwrap();
         assert!(contents.contains("[TEST] rotated"));
         assert!(contents.contains('Z'));
+    }
+
+    #[test]
+    fn panic_record_is_sanitized_before_direct_session_write() {
+        let record = sanitized_panic_record(
+            "password=dummy-password",
+            "/home/dummy-user/project/main.rs:7",
+            "frame token=dummy-token",
+        );
+        assert!(!record.contains("dummy-password"));
+        assert!(!record.contains("dummy-token"));
+        assert!(!record.contains("dummy-user"));
+        let temp = tempfile::tempdir().unwrap();
+        session::SessionWriter::record_panic(temp.path(), &record).unwrap();
+        let path = fs::read_dir(temp.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let persisted = fs::read_to_string(path).unwrap();
+        assert!(persisted.contains("[REDACTED]"));
+        assert!(!persisted.contains("dummy-"));
     }
 }

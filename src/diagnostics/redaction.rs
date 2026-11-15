@@ -218,6 +218,14 @@ fn redact_sensitive_values(input: &str) -> String {
             while separator_end < bytes.len() && bytes[separator_end].is_ascii_whitespace() {
                 separator_end += 1;
             }
+            if quoted_name
+                && !(sensitive
+                    && separator_end < bytes.len()
+                    && matches!(bytes[separator_end], b'=' | b':'))
+            {
+                index = start;
+                continue;
+            }
             if sensitive
                 && separator_end < bytes.len()
                 && matches!(bytes[separator_end], b'=' | b':')
@@ -416,6 +424,17 @@ mod tests {
             r#"{"api.key":"[REDACTED]","api key":"[REDACTED]"} 'password'='[REDACTED]'"#
         );
         assert!(!result.contains("dummy-"));
+    }
+
+    #[test]
+    fn redacts_sensitive_assignment_inside_quoted_text() {
+        let result = redact(
+            r#"message="connection password=dummy-pass failed""#,
+            None,
+            &[],
+        );
+        assert_eq!(result, r#"message="connection password=[REDACTED] failed""#);
+        assert!(!result.contains("dummy-pass"));
     }
 
     #[test]
