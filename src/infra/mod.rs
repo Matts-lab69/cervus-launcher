@@ -1,4 +1,5 @@
 pub mod artwork;
+pub mod artwork_transport;
 pub mod errors;
 pub mod game_size;
 pub mod library_store;

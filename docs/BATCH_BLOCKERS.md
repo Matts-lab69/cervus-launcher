@@ -25,3 +25,7 @@ Manual search is not enabled. The existing synchronous Windows HTTP transport
 does not provide verified cancellation of an in-flight request. Implement and
 test a cancellable, mockable transport before exposing a manual network action.
 Automatic artwork requests remain disabled. Test eventual behavior on Windows.
+The new block-transport abstraction has mock cancellation and size-limit tests,
+but it does not abort a blocking WinHTTP call. Microsoft warns against closing a
+synchronous request handle concurrently; a safe asynchronous ownership protocol
+is required: https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpclosehandle
