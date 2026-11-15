@@ -2,6 +2,9 @@
 
 The repository must remain private. Two supplied third-party DLLs include
 Windows profile paths; the user approved them only for the private repository.
+Those DLLs already exist in private Git history: removing or replacing them in
+the latest tree would not remove the historical disclosure. A separate sanitized
+public history is required before publication; never rewrite the private history.
 
 ## Tutorial
 
