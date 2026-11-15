@@ -170,7 +170,7 @@ export component MainWindow inherits Window {
                     StyledButton { text: Texts.open-data; on-error: true; clicked => { root.action("open-data-folder", ""); } }
                 }
             }
-            Rectangle {
+            main-content := Rectangle {
                 x: 0px; y: root.load-error == "" ? 70px : 114px;
                 width: parent.width; height: parent.height - self.y;
                 border-width: 1px; border-color: Theme.accent-outline;
@@ -284,10 +284,10 @@ export component MainWindow inherits Window {
     }
 
     if root.tutorial-visible: Rectangle {
-        x: max(16px, (parent.width - 440px) / 2);
-        y: max(76px, (parent.height - 230px) / 2);
+        x: max(16px, (parent.width - min(440px, parent.width - 32px)) / 2);
+        y: max(header-bar.height + 12px, (parent.height - self.height) / 2);
         width: min(440px, parent.width - 32px);
-        height: 230px;
+        height: min(230px, parent.height - header-bar.height - 24px);
         background: Theme.surface-raised;
         border-width: 2px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
@@ -296,11 +296,12 @@ export component MainWindow inherits Window {
             Text { text: "Primeros pasos · " + (root.tutorial-step + 1) + "/5"; color: Theme.text; font-size: 1.25rem; font-weight: 700; }
             Text {
                 color: Theme.text; wrap: word-wrap; vertical-stretch: 1;
-                text: root.tutorial-step == 0 ? "Añadir: usa + Añadir para registrar un juego o importar una carpeta." : root.tutorial-step == 1 ? "Filtros: busca desde la barra superior y cambia entre Todos, Favoritos, Recientes y Más jugados." : root.tutorial-step == 2 ? "Detalle: selecciona un juego para ver sus datos y acciones." : root.tutorial-step == 3 ? "Ajustes: cambia apariencia y opciones; puedes repetir este tutorial desde aquí." : "¡Listo! Siguiente guarda que ya viste el tutorial. No se comparte información privada.";
+                text: root.tutorial-step == 0 ? "Añadir: usa + Añadir para registrar un juego o importar una carpeta." : root.tutorial-step == 1 ? "Filtros: busca desde la barra superior y cambia entre Todos, Favoritos, Recientes y Más jugados." : root.tutorial-step == 2 ? "Detalle: selecciona un juego para ver sus datos y acciones." : root.tutorial-step == 3 ? "Ajustes: cambia apariencia y opciones; puedes repetir este tutorial desde aquí." : "¡Listo! Pulsa Terminar para guardar que completaste el tutorial.";
             }
             HorizontalBox {
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
+                if root.tutorial-step > 0: StyledButton { text: "Anterior"; clicked => { root.tutorial-step -= 1; } }
                 StyledButton { text: "Saltar"; clicked => { root.tutorial-visible = false; root.tutorial-completed(); } }
                 StyledButton { text: root.tutorial-step == 4 ? "Terminar" : "Siguiente"; accent: true; clicked => { if root.tutorial-step == 4 { root.tutorial-visible = false; root.tutorial-completed(); } else { root.tutorial-step += 1; } } }
             }
@@ -308,34 +309,34 @@ export component MainWindow inherits Window {
     }
 
     if root.tutorial-visible && root.tutorial-step == 0: Rectangle {
-        x: max(0px, parent.width - 150px); y: 70px;
-        width: min(142px, parent.width); height: 64px;
+        x: header-bar.x + header-bar.add-target-x; y: header-bar.y + header-bar.add-target-y;
+        width: header-bar.add-target-width; height: header-bar.add-target-height;
         background: transparent;
         border-width: 3px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
         accessible-role: none;
     }
     if root.tutorial-visible && root.tutorial-step == 1: Rectangle {
-        x: 0px; y: root.load-error == "" ? 154px : 198px;
-        width: root.sidebar-collapsed ? 64px : 220px; height: 208px;
+        x: sidebar.x; y: main-content.y + sidebar.y;
+        width: sidebar.width; height: sidebar.height;
         background: transparent;
         border-width: 3px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
         accessible-role: none;
     }
     if root.tutorial-visible && root.tutorial-step == 2: Rectangle {
-        x: root.detail-visible ? parent.width - root.detail-panel-width : sidebar.width;
-        y: root.load-error == "" ? 70px : 114px;
-        width: root.detail-visible ? root.detail-panel-width : max(0px, parent.width - sidebar.width);
-        height: parent.height - self.y;
+        x: sidebar.x + sidebar.width;
+        y: main-content.y;
+        width: max(0px, main-content.width - sidebar.width - root.detail-panel-width);
+        height: main-content.height;
         background: transparent;
         border-width: 3px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
         accessible-role: none;
     }
     if root.tutorial-visible && root.tutorial-step == 3: Rectangle {
-        x: 0px; y: parent.height - 68px;
-        width: root.sidebar-collapsed ? 64px : 220px; height: 64px;
+        x: sidebar.x; y: main-content.y + sidebar.y + sidebar.height - min(48px, sidebar.height);
+        width: sidebar.width; height: min(48px, sidebar.height);
         background: transparent;
         border-width: 3px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
@@ -483,7 +484,9 @@ export component MainWindow inherits Window {
     }
 
     capture-key-pressed(event) => {
-            if root.logs-open && event.text == Key.Escape {
+            if root.tutorial-visible && event.text == Key.Escape {
+                root.tutorial-visible = false; root.tutorial-completed(); accept
+            } else if root.logs-open && event.text == Key.Escape {
                 root.logs-open = false; accept
             } else if root.modal-open {
                 if event.text == Key.Escape { root.action("cancel", ""); root.dialog = ""; accept } else { reject }

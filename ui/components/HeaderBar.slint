@@ -9,6 +9,10 @@ export component HeaderBar inherits HorizontalBox {
     in-out property <string> search;
     in property <int> focus-search-request;
     out property <bool> search-has-focus: search-input.input-has-focus;
+    out property <length> add-target-x: add-menu-button.x;
+    out property <length> add-target-y: add-menu-button.y;
+    out property <length> add-target-width: add-menu-button.width;
+    out property <length> add-target-height: add-menu-button.height;
     callback add-requested();
     callback settings-requested();
     callback about-requested();
