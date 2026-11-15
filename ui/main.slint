@@ -301,9 +301,9 @@ export component MainWindow inherits Window {
             HorizontalBox {
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
-                if root.tutorial-step > 0: StyledButton { text: "Anterior"; clicked => { root.tutorial-step -= 1; } }
-                StyledButton { text: "Saltar"; clicked => { root.tutorial-visible = false; root.tutorial-completed(); } }
-                StyledButton { text: root.tutorial-step == 4 ? "Terminar" : "Siguiente"; accent: true; clicked => { if root.tutorial-step == 4 { root.tutorial-visible = false; root.tutorial-completed(); } else { root.tutorial-step += 1; } } }
+                if root.tutorial-step > 0: previous-tutorial-step := StyledButton { text: "Anterior"; clicked => { root.tutorial-step -= 1; } }
+                skip-tutorial := StyledButton { text: "Saltar"; clicked => { root.tutorial-visible = false; root.tutorial-completed(); } }
+                next-tutorial-step := StyledButton { text: root.tutorial-step == 4 ? "Terminar" : "Siguiente"; accent: true; clicked => { if root.tutorial-step == 4 { root.tutorial-visible = false; root.tutorial-completed(); } else { root.tutorial-step += 1; } } }
             }
         }
     }

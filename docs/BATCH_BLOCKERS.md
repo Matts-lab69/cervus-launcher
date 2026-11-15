@@ -10,6 +10,11 @@ has not been verified: the X11 session was covered by a screen locker. Previous
 screenshots labelled as later steps all showed the first step. Reproduce in an
 unlocked or isolated display before claiming a root cause or visual coverage.
 Test every step, both themes, window sizes, scaling and close behavior on Windows.
+The Slint 1.18.1 test backend now sends real pointer clicks through every step,
+then exercises Back and Skip successfully without X11. It does not render pixels;
+no screenshot matrix or underlying cause of the earlier X11 symptom is proven.
+Xvfb is unavailable and installing it system-wide requires privileges not held
+by this session. The settings highlight still uses an estimated footer region.
 
 ## Unreal
 

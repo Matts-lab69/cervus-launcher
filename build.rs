@@ -9,7 +9,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         day_seconds / 60 % 60,
         day_seconds % 60
     );
-    slint_build::compile("ui/main.slint")?;
+    slint_build::compile_with_config(
+        "ui/main.slint",
+        slint_build::CompilerConfiguration::new()
+            .with_debug_info(std::env::var("PROFILE").is_ok_and(|profile| profile != "release")),
+    )?;
     // Share the static Spanish copy with worker threads without accessing a
     // Slint global outside its event loop. Texts remains the source of truth.
     println!("cargo:rerun-if-changed=ui/texts.slint");

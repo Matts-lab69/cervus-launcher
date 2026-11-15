@@ -660,6 +660,7 @@ name = "cervus-launcher"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "i-slint-backend-testing",
  "image",
  "rfd",
  "serde",
