@@ -15,6 +15,8 @@ pub mod steam_process;
 #[cfg(any(windows, test))]
 pub mod steam_startup;
 pub mod unity_detection;
+pub mod unreal_detection;
+pub mod unreal_optimizer;
 pub mod web_search;
 #[cfg(windows)]
 mod windows_job;
