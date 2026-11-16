@@ -5,6 +5,27 @@ import { Icon } from "../icons.slint";
 import { IconButton } from "IconButton.slint";
 import { GameRow } from "../models.slint";
 
+component SidebarActions inherits Rectangle {
+    in property <bool> collapsed;
+    callback quit-requested();
+    callback settings();
+    callback about();
+    out property <length> settings-target-x: settings-button.x;
+    out property <length> settings-target-y: settings-button.y;
+    out property <length> settings-target-width: settings-button.width;
+    out property <length> settings-target-height: settings-button.height;
+    width: collapsed ? 44px : 136px;
+    height: collapsed ? 136px : 40px;
+    accessible-role: none;
+    IconButton { icon-name: "exit"; accessible-name: Texts.exit; x: collapsed ? 2px : 0px; y: 0px; clicked => { root.quit-requested(); } }
+    settings-button := IconButton {
+        icon-name: "settings"; accessible-name: Texts.settings;
+        x: collapsed ? 2px : 48px; y: collapsed ? 48px : 0px;
+        clicked => { root.settings(); }
+    }
+    IconButton { icon-name: "info"; accessible-name: Texts.about; x: collapsed ? 2px : 96px; y: collapsed ? 96px : 0px; clicked => { root.about(); } }
+}
+
 export component Sidebar inherits VerticalBox {
     in-out property <int> section;
     in property <bool> collapsed: false;
@@ -14,6 +35,10 @@ export component Sidebar inherits VerticalBox {
     in property <[int]> counts: [];
     in property <[GameRow]> games;
     in property <string> selected-id;
+    out property <length> settings-target-x: sidebar-actions.x + sidebar-actions.settings-target-x;
+    out property <length> settings-target-y: sidebar-actions.y + sidebar-actions.settings-target-y;
+    out property <length> settings-target-width: sidebar-actions.settings-target-width;
+    out property <length> settings-target-height: sidebar-actions.settings-target-height;
     callback game-selected(string);
     callback section-changed(int);
     callback folder-import();
@@ -79,16 +104,10 @@ export component Sidebar inherits VerticalBox {
         }
     }
     if root.collapsed: Rectangle { vertical-stretch: 1; }
-    if !root.collapsed: HorizontalBox {
-        padding: 0px; height: 40px; spacing: 8px; alignment: start;
-        IconButton { icon-name: "exit"; accessible-name: Texts.exit; clicked => { root.quit-requested(); } }
-        IconButton { icon-name: "settings"; accessible-name: Texts.settings; clicked => { root.settings(); } }
-        IconButton { icon-name: "info"; accessible-name: Texts.about; clicked => { root.about(); } }
-    }
-    if root.collapsed: VerticalBox {
-        padding: 0px; spacing: 8px; alignment: center;
-        IconButton { icon-name: "exit"; accessible-name: Texts.exit; clicked => { root.quit-requested(); } }
-        IconButton { icon-name: "settings"; accessible-name: Texts.settings; clicked => { root.settings(); } }
-        IconButton { icon-name: "info"; accessible-name: Texts.about; clicked => { root.about(); } }
+    sidebar-actions := SidebarActions {
+        collapsed: root.collapsed;
+        quit-requested => { root.quit-requested(); }
+        settings => { root.settings(); }
+        about => { root.about(); }
     }
 }
