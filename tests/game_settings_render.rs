@@ -1,4 +1,4 @@
-use cervus_launcher::ui::MainWindow;
+use cervus_launcher::ui::{GameRow, MainWindow};
 use i_slint_backend_testing::ElementHandle;
 use image::{ImageBuffer, Rgb};
 use sha2::{Digest, Sha256};
@@ -7,6 +7,7 @@ use slint::platform::software_renderer::{
 };
 use slint::platform::{Platform, PlatformError, WindowAdapter, WindowEvent};
 use slint::{LogicalPosition, PhysicalSize};
+use slint::{ModelRc, VecModel};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -72,6 +73,24 @@ fn click(window: &Rc<MinimalSoftwareWindow>, element: &ElementHandle) {
         });
 }
 
+fn simulated_game() -> GameRow {
+    let name = "The Elder Scrolls V: Skyrim Special Edition — Anniversary Edition";
+    GameRow {
+        id: "simulated-long-title-game".into(),
+        name: name.into(),
+        initial: "T".into(),
+        tint: slint::Color::from_rgb_u8(0x55, 0x77, 0x99),
+        cover: Default::default(),
+        playtime: "123 h 45 min".into(),
+        last_played: "Hace 2 días".into(),
+        favorite: true,
+        running: true,
+        missing: false,
+        error: "".into(),
+        source: "Steam".into(),
+    }
+}
+
 #[test]
 fn game_settings_categories_render_distinctly_and_navigate() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -134,4 +153,63 @@ fn game_settings_categories_render_distinctly_and_navigate() {
     });
     assert!(!ui.get_game_settings_open());
     assert_eq!(ui.get_selected_id(), "game-settings-render-test");
+}
+
+#[test]
+fn game_settings_render_valid_geometry_at_multiple_dpi_scales() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(HeadlessPlatform(window.clone()))).unwrap();
+    let ui = MainWindow::new().unwrap();
+    ui.set_games(ModelRc::new(VecModel::from(vec![simulated_game()])));
+    ui.set_selected_id("simulated-long-title-game".into());
+    ui.set_game_settings_open(true);
+    ui.set_theme_mode(1);
+    ui.set_sidebar_collapsed(false);
+
+    let mut names = HashSet::new();
+    for scale in [1.0_f32, 1.5, 2.0] {
+        window
+            .window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+        let (logical_width, logical_height) = (1100_u32, 760_u32);
+        let width = (logical_width as f32 * scale).round() as u32;
+        let height = (logical_height as f32 * scale).round() as u32;
+        window.set_size(PhysicalSize::new(width, height));
+        window.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(logical_width as f32, logical_height as f32),
+        });
+
+        for category in 0..6 {
+            ui.set_game_settings_category(category);
+            let panel = ElementHandle::find_by_element_id(&ui, "MainWindow::detail-scroll")
+                .next()
+                .expect("game detail panel exists");
+            let position = panel.absolute_position();
+            let size = panel.size();
+            assert!(position.x.is_finite() && position.y.is_finite());
+            assert!(size.width.is_finite() && size.height.is_finite());
+            assert!(
+                size.width > 0.0 && size.height > 0.0,
+                "invalid detail geometry at DPI {scale}"
+            );
+            assert!(position.x >= 0.0 && position.y >= 0.0);
+            assert!(position.x + size.width <= logical_width as f32 + 1.0);
+            assert!(position.y + size.height <= logical_height as f32 + 1.0);
+        }
+
+        let mut hashes = HashSet::new();
+        for category in 0..6 {
+            ui.set_game_settings_category(category);
+            let name = format!("dpi-{scale:.1}-category-{category}");
+            assert!(names.insert(name.clone()), "capture name reused: {name}");
+            hashes.insert(capture(&window, width, height, &name));
+        }
+        assert_eq!(
+            hashes.len(),
+            6,
+            "category rendering collision at DPI {scale}"
+        );
+    }
 }
