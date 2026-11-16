@@ -274,14 +274,14 @@ mod tests {
 
     #[test]
     fn cache_rejects_invalid_uuid_and_symlink_directory() {
-        let (temp, cache, mut key, image) = setup();
+        let (_temp, cache, mut key, image) = setup();
         key.id = "../../outside".into();
         assert!(!cache.store(&key, &image));
         #[cfg(unix)]
         {
-            let root = temp.path().join("data/covers");
+            let root = _temp.path().join("data/covers");
             fs::create_dir_all(&root).unwrap();
-            let outside = temp.path().join("outside");
+            let outside = _temp.path().join("outside");
             fs::create_dir_all(&outside).unwrap();
             std::os::unix::fs::symlink(&outside, root.join("thumbnails")).unwrap();
             let mut valid = key;

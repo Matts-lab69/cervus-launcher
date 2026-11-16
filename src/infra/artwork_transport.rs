@@ -8,6 +8,26 @@ use std::sync::{
     Arc,
 };
 
+/// Runs a transport request on a dedicated worker and returns its result through a channel.
+/// The worker owns the transport and all callback state; dropping the receiver never causes
+/// the caller to close a platform handle from another thread.
+pub fn fetch_on_worker<T>(
+    mut transport: T,
+    url: String,
+    max_bytes: usize,
+    cancellation: CancellationToken,
+) -> std::sync::mpsc::Receiver<Result<(u16, Vec<u8>), TransportError>>
+where
+    T: Transport + Send + 'static,
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = fetch(&mut transport, &url, max_bytes, &cancellation);
+        let _ = sender.send(result);
+    });
+    receiver
+}
+
 #[derive(Clone, Default)]
 pub struct CancellationToken(Arc<AtomicBool>);
 
@@ -150,6 +170,20 @@ mod tests {
         assert_eq!(
             fetch(&mut transport, "test", 20, &token),
             Err(TransportError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn worker_transport_is_mockable_and_returns_bounded_result() {
+        let transport = MockTransport {
+            blocks: vec![b"art".to_vec()],
+            cancel_after_first: false,
+        };
+        assert_eq!(
+            fetch_on_worker(transport, "test".into(), 3, CancellationToken::new())
+                .recv()
+                .unwrap(),
+            Ok((200, b"art".to_vec()))
         );
     }
 }

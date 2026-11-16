@@ -5,6 +5,7 @@ import { Texts } from "../texts.slint";
 import { IconButton } from "IconButton.slint";
 import { StyledSelector } from "StyledSelector.slint";
 import { OptiBepPanel } from "OptiBepPanel.slint";
+import { UnrealOptimizerPanel } from "UnrealOptimizerPanel.slint";
 
 export component GameDetail inherits VerticalBox {
     in property <string> name;
@@ -26,11 +27,15 @@ export component GameDetail inherits VerticalBox {
     in property <bool> optibep-busy: false;
     in property <string> optibep-suggestion: "";
     in-out property <int> optibep-variant: 0;
+    in property <string> unreal-status: "Experimental · no aplicado";
+    in property <bool> unreal-busy: false;
+    in property <bool> unreal-anticheat-active: false;
     in-out property <int> search-store-index: 0;
     callback action(string);
     callback search-store-changed(int);
     callback optibep-action(string, int);
     callback optibep-variant-changed(int);
+    callback unreal-action(string, int, bool, bool);
     callback close-requested();
     padding: 16px; spacing: 8px; alignment: start;
     HorizontalBox {
@@ -68,6 +73,12 @@ export component GameDetail inherits VerticalBox {
         action(command, variant) => { root.optibep-action(command, variant); }
         variant-changed(variant) => { root.optibep-variant-changed(variant); }
     }
+    UnrealOptimizerPanel {
+        status: root.unreal-status;
+        busy: root.unreal-busy || root.running;
+        anticheat-active: root.unreal-anticheat-active;
+        action(command, profile, read_only, confirmed) => { root.unreal-action(command, profile, read_only, confirmed); }
+    }
     Text { text: "Buscar en tienda"; color: Theme.secondary; }
     StyledSelector {
         model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"];
@@ -76,6 +87,7 @@ export component GameDetail inherits VerticalBox {
         selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); }
     }
     StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
+    StyledButton { text: "Buscar portada manualmente"; horizontal-stretch: 1; clicked => { root.action("artwork"); } }
     StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
     if root.running: Text { text: Texts.running; color: Theme.success; }
     HorizontalBox { padding: 0px; spacing: 8px;

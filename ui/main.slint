@@ -21,6 +21,7 @@ import { ModalShell } from "components/ModalShell.slint";
 import { TheTextInput as TextInput } from "components/TextInput.slint";
 import { StyledSelector } from "components/StyledSelector.slint";
 import { StyledCheckBox } from "components/StyledCheckBox.slint";
+import { ArtworkSearchPanel } from "components/ArtworkSearchPanel.slint";
 export { Texts } from "texts.slint";
 
 export { GameRow, CandidateRow, ImportRow, FormData } from "models.slint";
@@ -49,6 +50,9 @@ export component MainWindow inherits Window {
     in property <bool> optibep-busy: false;
     in property <string> optibep-suggestion: "";
     in-out property <int> optibep-variant: 0;
+    in property <string> unreal-status: "Experimental · sin modificar";
+    in property <bool> unreal-busy: false;
+    in property <bool> unreal-anticheat-active: false;
     in property <int> search-store-index: 0;
     in property <int> total-games;
     in property <bool> loading;
@@ -80,6 +84,16 @@ export component MainWindow inherits Window {
     in property <int> import-state;
     in property <image> form-cover-preview;
     in property <image> form-icon-preview;
+    in property <[CandidateRow]> artwork-games;
+    in property <[CandidateRow]> artwork-results;
+    in property <string> artwork-message;
+    in property <int> artwork-state;
+    in property <bool> artwork-busy;
+    in property <image> artwork-preview;
+    in property <string> artwork-preview-title;
+    in property <string> artwork-preview-detail;
+    in property <bool> artwork-preview-available;
+    in-out property <string> artwork-query: "";
     property <int> form-focus-request;
     property <bool> form-interacted: false;
     in property <string> app-version: "";
@@ -118,6 +132,11 @@ export component MainWindow inherits Window {
     callback search-store-changed(int);
     callback visual-preferences-changed(string, bool, bool, int);
     callback visible-range-changed(int, int);
+    callback artwork-search-requested(string);
+    callback artwork-game-selected(string);
+    callback artwork-selection-changed(string, bool);
+    callback artwork-cancel-requested();
+    callback artwork-apply-requested();
 
     property <bool> modal-open: dialog != "";
     property <int> focus-search-request: 0;
@@ -256,7 +275,11 @@ export component MainWindow inherits Window {
                          optibep-installed: root.optibep-installed;
                          optibep-busy: root.optibep-busy;
                          optibep-suggestion: root.optibep-suggestion;
-                         optibep-variant <=> root.optibep-variant;
+                          optibep-variant <=> root.optibep-variant;
+                          unreal-status: root.unreal-status;
+                          unreal-busy: root.unreal-busy;
+                          unreal-anticheat-active: root.unreal-anticheat-active;
+                          unreal-action(command, profile, read_only, confirmed) => { root.action("unreal-" + command + ":" + profile + ":" + (read_only ? "true" : "false") + ":" + (confirmed ? "true" : "false"), root.selected-id); }
                          optibep-action(command, variant) => { root.action("optibep-" + command + ":" + variant, root.selected-id); }
                          optibep-variant-changed(variant) => { root.action("optibep-variant:" + variant, root.selected-id); }
                         search-store-index: root.search-store-index;
@@ -375,19 +398,19 @@ export component MainWindow inherits Window {
             }
             capture-key-pressed(event) => {
                 if event.text == Key.Escape {
-                    root.action("cancel", ""); root.dialog = ""; accept
+                    root.action(root.dialog == "artwork" ? "cancel-artwork" : "cancel", ""); root.dialog = ""; accept
                 } else { reject }
             }
     modal-shell := ModalShell {
         active: root.dialog != "";
         host-width: parent.width; host-height: parent.height;
         panel-width: root.dialog == "about" ? 520px : root.dialog == "remove" ? 460px : root.dialog == "settings" ? 620px : (root.dialog == "folder-import" || root.dialog == "steam-import") && root.import-state != 2 ? 520px : 720px;
-        panel-height: root.dialog == "about" ? 380px : root.dialog == "remove" ? 240px : root.dialog == "settings" ? 590px : root.dialog == "folder-import" || root.dialog == "steam-import" ? (root.import-state == 2 ? min(620px, max(280px, 200px + root.imports.length * 76px)) : 260px) : 620px;
+        panel-height: root.dialog == "artwork" ? 760px : root.dialog == "about" ? 380px : root.dialog == "remove" ? 240px : root.dialog == "settings" ? 590px : root.dialog == "folder-import" || root.dialog == "steam-import" ? (root.import-state == 2 ? min(620px, max(280px, 200px + root.imports.length * 76px)) : 260px) : 620px;
         @children
             VerticalBox {
                 width: modal-shell.content-width; height: modal-shell.content-height;
                 padding: 24px; spacing: 12px;
-                HorizontalBox { height: 48px; Text { text: root.dialog == "add" ? Texts.add-game : root.dialog == "edit" ? Texts.edit : root.dialog == "remove" ? Texts.remove-title : root.dialog == "settings" ? Texts.settings : root.dialog == "about" ? Texts.about-launcher : Texts.import-games; color: Theme.text; font-size: 1.75rem; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; } dismiss-button := IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.action("cancel", ""); root.dialog = ""; } } }
+                HorizontalBox { height: 48px; Text { text: root.dialog == "artwork" ? "Buscar portada" : root.dialog == "add" ? Texts.add-game : root.dialog == "edit" ? Texts.edit : root.dialog == "remove" ? Texts.remove-title : root.dialog == "settings" ? Texts.settings : root.dialog == "about" ? Texts.about-launcher : Texts.import-games; color: Theme.text; font-size: 1.75rem; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; } dismiss-button := IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.action(root.dialog == "artwork" ? "cancel-artwork" : "cancel", ""); root.dialog = ""; } } }
                 Rectangle { height: 1px; background: Theme.accent-outline; }
                 if root.dialog == "add" || root.dialog == "edit": GameFormDialog {
                     vertical-stretch: 1;
@@ -399,6 +422,26 @@ export component MainWindow inherits Window {
                     form-changed(data) => { root.form-interacted = true; root.form-changed(data); }
                     candidate-selected(path) => { root.form-interacted = true; root.candidate-selected(path); }
                     action(command, id) => { root.form-interacted = true; root.action(command, id); }
+                }
+                if root.dialog == "artwork": ArtworkSearchPanel {
+                    vertical-stretch: 1;
+                    query <=> root.artwork-query;
+                    games: root.artwork-games;
+                    results: root.artwork-results;
+                    message: root.artwork-message;
+                    state: root.artwork-state;
+                    busy: root.artwork-busy;
+                    has-api-key: root.sgdb-key-saved;
+                    preview-image: root.artwork-preview;
+                    preview-title: root.artwork-preview-title;
+                    preview-detail: root.artwork-preview-detail;
+                    preview-available: root.artwork-preview-available;
+                    can-apply: root.artwork-preview-available && !root.artwork-busy;
+                    search-requested(query) => { root.artwork-search-requested(query); }
+                    game-selected(id) => { root.artwork-game-selected(id); }
+                    selection-changed(path, selected) => { root.artwork-selection-changed(path, selected); }
+                    cancel-requested => { root.artwork-cancel-requested(); }
+                    apply-requested => { root.artwork-apply-requested(); }
                 }
                 if root.dialog == "folder-import" || root.dialog == "steam-import": ImportDialog {
                     vertical-stretch: 1;

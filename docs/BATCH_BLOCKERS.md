@@ -8,32 +8,29 @@ public history is required before publication; never rewrite the private history
 
 ## Tutorial
 
-Geometry and Escape handling have partial improvements. Real-window navigation
-has not been verified: the X11 session was covered by a screen locker. Previous
-screenshots labelled as later steps all showed the first step. Reproduce in an
-unlocked or isolated display before claiming a root cause or visual coverage.
-Test every step, both themes, window sizes, scaling and close behavior on Windows.
-The Slint 1.18.1 test backend now sends real pointer clicks through every step,
-then exercises Back and Skip successfully without X11. It does not render pixels;
-no screenshot matrix or underlying cause of the earlier X11 symptom is proven.
-Xvfb is unavailable and installing it system-wide requires privileges not held
-by this session. The settings highlight still uses an estimated footer region.
+The earlier X11 click symptom was observed while a lock screen covered the
+session; this is a probable environmental artifact, not a confirmed app bug.
+Headless pointer tests advance through all steps, Back and Skip. A software
+renderer generates an 80-image matrix across themes, sizes, sidebar and detail
+states and checks distinct step hashes and settings/detail geometry. Real
+Windows behavior, DPI scaling and native close handling remain untested.
 
 ## Unreal
 
-Detection and INI primitives compile and have Linux tests. INI mutations are
-test-only; the feature is not integrated into the UI. Safe in-flight game
-updates, Windows replacement and interrupted operations require further work.
-Scalability sources and limits are in `UNREAL_OPTIMIZER_RESEARCH.md`. Test all
-future detection, warnings, apply and restore behavior on Windows.
+The experimental panel and journal-backed INI operations are implemented and
+covered by Linux tests with temporary files. Windows GNU cross-check, strict
+Clippy, library build and executable cross-build pass using an isolated Rust
+toolchain. The local static MinGW `libgcc.a` supplies unwind symbols and was
+also provided under the linker name `libgcc_eh.a` in a temporary workspace. Runtime
+behavior, ACL handling, interruption recovery, anti-cheat warnings and actual
+game compatibility remain untested on Windows. Scalability sources and limits
+are in `UNREAL_OPTIMIZER_RESEARCH.md`.
 
 ## Artwork
 
-Manual search is not enabled. The existing synchronous Windows HTTP transport
-does not provide verified cancellation of an in-flight request. Implement and
-test a cancellable, mockable transport before exposing a manual network action.
-Automatic artwork requests remain disabled. Test eventual behavior on Windows.
-The new block-transport abstraction has mock cancellation and size-limit tests,
-but it does not abort a blocking WinHTTP call. Microsoft warns against closing a
-synchronous request handle concurrently; a safe asynchronous ownership protocol
-is required: https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpclosehandle
+Manual search, previews, application and an asynchronous WinHTTP transport are
+implemented. Cancellation and parsing have simulated tests; the Windows-specific
+transport passes Windows GNU cross-check, strict Clippy and executable build.
+Validate actual callback
+lifetime, cancellation, rate-limit responses, keys and downloads on Windows.
+Automatic artwork remains disabled.

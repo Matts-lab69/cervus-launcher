@@ -90,9 +90,11 @@ fn run_worker(
     let artwork_worker = crate::ui::artwork_worker::ArtworkWorker::start(sender.clone());
     let mut engine = UiEngine::new(controller, store, dirs.data_dir, sender);
     engine.request_selected_optibep_detection();
+    engine.request_selected_unreal_detection();
     let mut media = crate::ui::media_coordinator::MediaCoordinator::new(engine.data_dir.clone());
     media.refresh(&engine.controller.snapshot());
     let mut last_diagnostic = None;
+    let mut shutdown_requested = false;
     log_controller_errors(&engine, &mut last_diagnostic);
     publish(&ui, &engine, true, true, &media);
     request_selected_artwork(&engine, &artwork_worker);
@@ -100,6 +102,10 @@ fn run_worker(
         let mut sync_search = false;
         match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(ControllerCommand::Shutdown) => {
+                if engine.has_active_mutations() {
+                    shutdown_requested = true;
+                    continue;
+                }
                 engine.cancel_launch();
                 engine.controller.shutdown();
                 break;
@@ -116,10 +122,23 @@ fn run_worker(
                     });
                     break;
                 }
+                if shutdown_requested && !engine.has_active_mutations() {
+                    engine.cancel_launch();
+                    engine.controller.shutdown();
+                    break;
+                }
                 engine.request_selected_optibep_detection();
+                engine.request_selected_unreal_detection();
                 request_selected_artwork(&engine, &artwork_worker);
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => engine.controller.tick(),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                engine.controller.tick();
+                if shutdown_requested && !engine.has_active_mutations() {
+                    engine.cancel_launch();
+                    engine.controller.shutdown();
+                    break;
+                }
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 engine.cancel_launch();
                 engine.controller.shutdown();
@@ -223,6 +242,9 @@ fn publish(
     let optibep_can_install = engine.optibep_can_install(&selected_optibep_id);
     let optibep_suggestion = engine.optibep_suggestion(&selected_optibep_id).to_owned();
     let optibep_variant = engine.optibep_variant(&selected_optibep_id);
+    let unreal_busy = engine.unreal_busy(&selected_optibep_id);
+    let unreal_status = engine.unreal_status(&selected_optibep_id).to_owned();
+    let unreal_anticheat_active = engine.unreal_anticheat_active(&selected_optibep_id);
     let media_generation = media.generation();
     let media_keys = media.keys();
     let rejected_ids = media.rejected_ids();
@@ -259,6 +281,9 @@ fn publish(
         ui.set_optibep_installed(optibep_installed);
         ui.set_optibep_suggestion(optibep_suggestion.into());
         ui.set_optibep_variant(optibep_variant);
+        ui.set_unreal_busy(unreal_busy);
+        ui.set_unreal_status(unreal_status.into());
+        ui.set_unreal_anticheat_active(unreal_anticheat_active);
     });
 }
 

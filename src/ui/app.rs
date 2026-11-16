@@ -2,7 +2,8 @@ use crate::ui::controller_worker::ControllerCommand;
 use crate::ui::game_form::GameForm;
 use crate::ui::runtime::UiRuntime;
 use crate::ui::{CandidateRow, FormData, ImportRow, MainWindow, Texts};
-use slint::{ComponentHandle, VecModel};
+use slint::{ComponentHandle, Model, VecModel};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -69,6 +70,51 @@ fn format_size(bytes: u64, approximate: bool) -> String {
     format!("{prefix}{value:.1} {}", units[unit])
 }
 
+fn apply_artwork_candidates(
+    ui: &MainWindow,
+    result: Result<Vec<crate::ui::artwork_manual::Candidate>, String>,
+    candidates: &Rc<RefCell<Vec<crate::ui::artwork_manual::Candidate>>>,
+) {
+    match result {
+        Ok(found) => {
+            *candidates.borrow_mut() = found.clone();
+            let rows = found
+                .into_iter()
+                .map(|candidate| CandidateRow {
+                    path: candidate.index.to_string().into(),
+                    label: format!("Portada {}", candidate.index + 1).into(),
+                    score: format!(
+                        "{} · {}×{}",
+                        candidate.artwork.score, candidate.artwork.width, candidate.artwork.height
+                    )
+                    .into(),
+                    selected: false,
+                })
+                .collect::<Vec<_>>();
+            ui.set_artwork_results(Rc::new(VecModel::from(rows)).into());
+            ui.set_artwork_state(if ui.get_artwork_results().row_count() == 0 {
+                2
+            } else {
+                0
+            });
+            ui.set_artwork_preview_available(false);
+        }
+        Err(error) => {
+            candidates.borrow_mut().clear();
+            ui.set_artwork_state(3);
+            ui.set_artwork_message(artwork_message(&error).into());
+        }
+    }
+}
+
+fn artwork_message(error: &str) -> String {
+    if error.contains("clave de SteamGridDB") {
+        "No hay clave de SteamGridDB y Lutris no devolvió una portada utilizable.".into()
+    } else {
+        error.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
 enum LogTask {
     PreviousCrash,
     Action(String, i32),
@@ -89,6 +135,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_form_data(FormData::default());
     ui.set_candidates(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
     ui.set_imports(Rc::new(VecModel::from(Vec::<ImportRow>::new())).into());
+    ui.set_artwork_games(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
+    ui.set_artwork_results(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
     ui.set_status(crate::ui::copy::LOADING.into());
     ui.set_log_level(crate::diagnostics::log_level());
     let texts = ui.global::<Texts>();
@@ -197,6 +245,25 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     };
     let commands = runtime.sender();
+    let (artwork_manual, artwork_events) = match crate::infra::paths::AppDirs::resolve() {
+        Ok(dirs) => {
+            let (worker, events) = crate::ui::artwork_manual::ArtworkManual::start(
+                dirs.data_dir.join("cache").join("artwork-manual"),
+            );
+            (Some(worker), Some(events))
+        }
+        Err(error) => {
+            ui.set_artwork_message(format!("Búsqueda manual no disponible: {error}").into());
+            (None, None)
+        }
+    };
+    let artwork_latest = Rc::new(Cell::new(0u64));
+    let artwork_candidates = Rc::new(RefCell::new(
+        Vec::<crate::ui::artwork_manual::Candidate>::new(),
+    ));
+    let artwork_preview_path = Rc::new(RefCell::new(None::<std::path::PathBuf>));
+    let artwork_game_id = Rc::new(Cell::new(0u64));
+    let artwork_owner = Rc::new(RefCell::new(String::new()));
     let ui_weak = ui.as_weak();
     let texts = ui.global::<Texts>();
     let key_ui = ui.as_weak();
@@ -237,6 +304,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let title_cover = texts.get_pick_cover().to_string();
     let title_icon = texts.get_pick_icon().to_string();
     let title_library_folder = texts.get_pick_library_folder().to_string();
+    let action_artwork_worker = artwork_manual.clone();
+    let action_artwork_owner = artwork_owner.clone();
     ui.on_action(move |action, value| {
         let action = action.as_str();
         let value = value.to_string();
@@ -266,6 +335,38 @@ pub fn run() -> Result<(), slint::PlatformError> {
             "retry-load" => Some(ControllerCommand::RetryLoad),
             "retry-save" => Some(ControllerCommand::RetrySave),
             "search" => None,
+            "artwork" => {
+                if let Some(ui) = ui_weak.upgrade() {
+                    if ui.get_selected_id().is_empty() {
+                        ui.set_status("Selecciona un juego antes de buscar una portada.".into());
+                        ui.set_status_error(true);
+                    } else {
+                        *action_artwork_owner.borrow_mut() = ui.get_selected_id().to_string();
+                        ui.set_artwork_query(ui.get_detail().name.to_string().into());
+                        ui.set_artwork_games(
+                            Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into(),
+                        );
+                        ui.set_artwork_results(
+                            Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into(),
+                        );
+                        ui.set_artwork_message("".into());
+                        ui.set_artwork_preview_available(false);
+                        ui.set_artwork_preview_title("".into());
+                        ui.set_artwork_preview_detail("".into());
+                        ui.set_dialog("artwork".into());
+                    }
+                }
+                None
+            }
+            "cancel-artwork" => {
+                if let Some(worker) = &action_artwork_worker {
+                    worker.cancel();
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_artwork_busy(false);
+                }
+                None
+            }
             "add" => {
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_dialog("add".into());
@@ -363,6 +464,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         variant,
                     })
                 }
+            }
+            action if action.starts_with("unreal-") => {
+                let mut parts = action[7..].split(':');
+                Some(ControllerCommand::UnrealOptimizer {
+                    id: value,
+                    action: parts.next().unwrap_or_default().to_owned(),
+                    profile: parts.next().and_then(|part| part.parse().ok()).unwrap_or(0),
+                    read_only: parts.next() == Some("true"),
+                    confirmed_anticheat: parts.next() == Some("true"),
+                })
             }
             "create-shortcuts" => Some(ControllerCommand::ShortcutAction {
                 id: value,
@@ -467,6 +578,164 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_candidate_selected(move |path| {
         let _ = commands.send(ControllerCommand::CandidateSelected(path.to_string()));
     });
+    let manual_worker = artwork_manual.clone();
+    let latest = artwork_latest.clone();
+    let candidate_state = artwork_candidates.clone();
+    let preview_path = artwork_preview_path.clone();
+    let game_id_state = artwork_game_id.clone();
+    let artwork_ui = ui.as_weak();
+    ui.on_artwork_search_requested(move |query| {
+        let Some(worker) = &manual_worker else {
+            if let Some(ui) = artwork_ui.upgrade() {
+                ui.set_artwork_message("El trabajador de búsqueda no está disponible.".into());
+            }
+            return;
+        };
+        candidate_state.borrow_mut().clear();
+        *preview_path.borrow_mut() = None;
+        game_id_state.set(0);
+        if let Some(ui) = artwork_ui.upgrade() {
+            ui.set_artwork_busy(true);
+            ui.set_artwork_state(1);
+            ui.set_artwork_message("".into());
+            ui.set_artwork_games(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
+            ui.set_artwork_results(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
+            ui.set_artwork_preview_available(false);
+        }
+        match worker.search(query.to_string(), None) {
+            Ok(operation) => latest.set(operation),
+            Err(error) => {
+                if let Some(ui) = artwork_ui.upgrade() {
+                    ui.set_artwork_busy(false);
+                    ui.set_artwork_state(3);
+                    ui.set_artwork_message(error.into());
+                }
+            }
+        }
+    });
+    let manual_worker = artwork_manual.clone();
+    let latest = artwork_latest.clone();
+    let selected_game = artwork_game_id.clone();
+    let artwork_ui = ui.as_weak();
+    ui.on_artwork_game_selected(move |id| {
+        let Ok(id) = id.parse::<u64>() else { return };
+        selected_game.set(id);
+        let Some(worker) = &manual_worker else { return };
+        if let Some(ui) = artwork_ui.upgrade() {
+            let rows: Vec<CandidateRow> = ui
+                .get_artwork_games()
+                .iter()
+                .map(|mut row| {
+                    row.selected = row.path.as_str() == id.to_string();
+                    row
+                })
+                .collect();
+            ui.set_artwork_games(Rc::new(VecModel::from(rows)).into());
+            ui.set_artwork_results(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
+            ui.set_artwork_preview_available(false);
+            ui.set_artwork_busy(true);
+            ui.set_artwork_state(1);
+        }
+        match worker.select_game(id, None) {
+            Ok(operation) => latest.set(operation),
+            Err(error) => {
+                if let Some(ui) = artwork_ui.upgrade() {
+                    ui.set_artwork_busy(false);
+                    ui.set_artwork_state(3);
+                    ui.set_artwork_message(error.into());
+                }
+            }
+        }
+    });
+    let manual_worker = artwork_manual.clone();
+    let latest = artwork_latest.clone();
+    let candidate_state = artwork_candidates.clone();
+    let preview_path = artwork_preview_path.clone();
+    let artwork_ui = ui.as_weak();
+    ui.on_artwork_selection_changed(move |index, selected| {
+        if !selected {
+            return;
+        }
+        let Ok(index) = index.parse::<usize>() else {
+            return;
+        };
+        let Some(candidate) = candidate_state.borrow().get(index).cloned() else {
+            return;
+        };
+        let Some(worker) = &manual_worker else { return };
+        *preview_path.borrow_mut() = None;
+        if let Some(ui) = artwork_ui.upgrade() {
+            ui.set_artwork_preview_available(false);
+            ui.set_artwork_busy(true);
+            ui.set_artwork_results(
+                Rc::new(VecModel::from(
+                    ui.get_artwork_results()
+                        .iter()
+                        .map(|mut row| {
+                            row.selected = row.path.as_str() == index.to_string();
+                            row
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+                .into(),
+            );
+        }
+        match worker.preview(candidate) {
+            Ok(operation) => latest.set(operation),
+            Err(error) => {
+                if let Some(ui) = artwork_ui.upgrade() {
+                    ui.set_artwork_busy(false);
+                    ui.set_artwork_state(3);
+                    ui.set_artwork_message(error.into());
+                }
+            }
+        }
+    });
+    let manual_worker = artwork_manual.clone();
+    let artwork_ui = ui.as_weak();
+    ui.on_artwork_cancel_requested(move || {
+        if let Some(worker) = &manual_worker {
+            worker.cancel();
+        }
+        if let Some(ui) = artwork_ui.upgrade() {
+            ui.set_artwork_busy(false);
+            ui.set_artwork_state(0);
+        }
+    });
+    let commands = runtime.sender();
+    let artwork_ui = ui.as_weak();
+    let preview_path = artwork_preview_path.clone();
+    let apply_owner = artwork_owner.clone();
+    ui.on_artwork_apply_requested(move || {
+        let Some(ui) = artwork_ui.upgrade() else {
+            return;
+        };
+        let game_id = ui.get_selected_id().to_string();
+        let Some(path) = preview_path.borrow().clone() else {
+            ui.set_artwork_message("Selecciona y espera la vista previa antes de aplicar.".into());
+            return;
+        };
+        if game_id.is_empty() || game_id != *apply_owner.borrow() || ui.get_dialog() != "artwork" {
+            ui.set_artwork_message("La selección actual no es válida.".into());
+            return;
+        }
+        let confirmed = rfd::MessageDialog::new()
+            .set_title("Aplicar portada")
+            .set_description("¿Quieres reemplazar la portada del juego seleccionado?")
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            == rfd::MessageDialogResult::Yes;
+        if !confirmed {
+            return;
+        }
+        if let Err(error) = commands.send(ControllerCommand::ApplyManualArtwork { game_id, path }) {
+            ui.set_artwork_message(format!("No se pudo enviar la operación: {error}").into());
+            return;
+        }
+        ui.set_dialog("".into());
+        ui.set_status("Aplicando la portada elegida…".into());
+        ui.set_status_error(false);
+    });
     let commands = runtime.sender();
     ui.on_import_toggled(move |id, selected| {
         let _ = commands.send(ControllerCommand::ImportToggled {
@@ -489,12 +758,77 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let mut pending_geometry = None;
     let (size_slot, size_results, size_join) = size_worker();
     let timer_size_slot = size_slot.clone();
+    let mut artwork_events = artwork_events;
+    let timer_artwork_latest = artwork_latest.clone();
+    let timer_artwork_candidates = artwork_candidates.clone();
+    let timer_artwork_preview = artwork_preview_path.clone();
     let mut requested_size: SizeRequest = None;
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_secs(1),
         move || {
             if let Some(ui) = ui_weak.upgrade() {
+                if let Some(events) = artwork_events.as_mut() {
+                    while let Ok(event) = events.try_recv() {
+                        match event {
+                            crate::ui::artwork_manual::Event::Games { operation, result } if operation == timer_artwork_latest.get() => {
+                                ui.set_artwork_busy(false);
+                                match result {
+                                    Ok(games) => {
+                                        let rows = games.into_iter().map(|game| CandidateRow {
+                                            path: game.id.to_string().into(), label: game.name.into(),
+                                            score: format!("SteamGridDB · #{}", game.id).into(), selected: false,
+                                        }).collect::<Vec<_>>();
+                                        ui.set_artwork_games(Rc::new(VecModel::from(rows)).into());
+                                        ui.set_artwork_state(if ui.get_artwork_games().row_count() == 0 { 2 } else { 0 });
+                                    }
+                                    Err(error) => {
+                                        ui.set_artwork_state(3);
+                                        ui.set_artwork_message(artwork_message(&error).into());
+                                    }
+                                }
+                            }
+                            crate::ui::artwork_manual::Event::FallbackResults { operation, result } if operation == timer_artwork_latest.get() => {
+                                ui.set_artwork_busy(false);
+                                ui.set_artwork_games(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
+                                ui.set_artwork_message("Sin clave de SteamGridDB: se usaron resultados manuales disponibles de Lutris.".into());
+                                let fallback_error = result.as_ref().err().cloned();
+                                apply_artwork_candidates(&ui, result, &timer_artwork_candidates);
+                                if let Some(error) = fallback_error {
+                                    ui.set_artwork_message(format!("Sin clave de SteamGridDB; Lutris no pudo completar la búsqueda: {error}").into());
+                                }
+                            }
+                            crate::ui::artwork_manual::Event::Results { operation, result, .. } if operation == timer_artwork_latest.get() => {
+                                ui.set_artwork_busy(false);
+                                apply_artwork_candidates(&ui, result, &timer_artwork_candidates);
+                            }
+                            crate::ui::artwork_manual::Event::Preview { operation, result } if operation == timer_artwork_latest.get() => {
+                                ui.set_artwork_busy(false);
+                                match result {
+                                    Ok(preview) => {
+                                        let title = preview.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                                        *timer_artwork_preview.borrow_mut() = Some(preview.path);
+                                        let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&preview.rgba, preview.width, preview.height);
+                                        ui.set_artwork_preview(slint::Image::from_rgba8(pixels));
+                                        ui.set_artwork_preview_title(title.into());
+                                        ui.set_artwork_preview_detail("Vista previa validada en el cache local".into());
+                                        ui.set_artwork_preview_available(true);
+                                    }
+                                    Err(error) => {
+                                        *timer_artwork_preview.borrow_mut() = None;
+                                        ui.set_artwork_state(3);
+                                        ui.set_artwork_message(artwork_message(&error).into());
+                                    }
+                                }
+                            }
+                            crate::ui::artwork_manual::Event::Cancelled { operation } if operation == timer_artwork_latest.get() => {
+                                ui.set_artwork_busy(false);
+                                ui.set_artwork_state(0);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let selected_id = ui.get_selected_id().to_string();
                 let current_path =
                     std::path::PathBuf::from(ui.get_detail_install_path().to_string());

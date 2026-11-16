@@ -81,6 +81,31 @@ pub enum ControllerCommand {
         id: String,
         variant: i32,
     },
+    UnrealOptimizer {
+        id: String,
+        action: String,
+        profile: i32,
+        read_only: bool,
+        confirmed_anticheat: bool,
+    },
+    UnrealConfigPicked {
+        id: String,
+        action: String,
+        profile: i32,
+        read_only: bool,
+        confirmed_anticheat: bool,
+        path: PathBuf,
+    },
+    UnrealOptimizerCompleted {
+        id: String,
+        status: String,
+        success: bool,
+    },
+    UnrealDetectionCompleted {
+        id: String,
+        anticheat: bool,
+        status: String,
+    },
     Stop(String),
     OpenFolder(Option<String>),
     OpenSearch(String),
@@ -96,6 +121,10 @@ pub enum ControllerCommand {
         String,
         Vec<(crate::infra::artwork::ArtworkKind, PathBuf)>,
     ),
+    ApplyManualArtwork {
+        game_id: String,
+        path: PathBuf,
+    },
     Shutdown,
 }
 

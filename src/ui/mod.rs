@@ -1,4 +1,5 @@
 pub mod app;
+pub mod artwork_manual;
 pub mod artwork_worker;
 pub mod bridge;
 pub mod controller_worker;

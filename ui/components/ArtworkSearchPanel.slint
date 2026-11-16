@@ -1,0 +1,182 @@
+import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CandidateRow } from "../models.slint";
+import { StyledButton } from "StyledButton.slint";
+import { TheTextInput } from "TextInput.slint";
+
+export component ArtworkSearchPanel inherits Rectangle {
+    in-out property <string> query;
+    in property <[CandidateRow]> results;
+    in property <[CandidateRow]> games;
+    in property <string> message: "";
+    in property <string> preview-title: "";
+    in property <string> preview-detail: "";
+    in property <image> preview-image;
+    in property <bool> preview-available: false;
+    in property <bool> has-api-key: false;
+    in property <bool> busy: false;
+    in property <bool> can-apply: false;
+    in property <int> state: 0;
+    callback search-requested(string);
+    callback cancel-requested();
+    callback apply-requested();
+    callback selection-changed(string, bool);
+    callback game-selected(string);
+
+    preferred-height: 470px;
+    min-height: 350px;
+    background: Theme.surface-glass;
+    border-color: Theme.border-glass;
+    border-width: 1px;
+    border-radius: Theme.radius-card;
+
+    VerticalBox {
+        x: 16px; y: 16px;
+        width: max(0px, parent.width - 32px);
+        height: max(0px, parent.height - 32px);
+        padding: 0px;
+        spacing: 10px;
+
+        Text { text: "Buscar arte"; color: Theme.text; font-size: 1.15rem; font-weight: 700; }
+        Text { text: "Busca una imagen y elige manualmente el resultado que quieras usar."; color: Theme.text-muted; wrap: word-wrap; }
+
+        HorizontalBox {
+            padding: 0px; spacing: 8px;
+            TheTextInput {
+                horizontal-stretch: 1;
+                text <=> root.query;
+                placeholder-text: "Nombre del juego";
+                accessible-name: "Buscar arte por nombre";
+                accepted => { if !root.busy { root.search-requested(root.query); } }
+            }
+            StyledButton {
+                text: root.busy ? "Buscando…" : "Buscar";
+                accent: true; enabled: !root.busy && root.query != "";
+                clicked => { root.search-requested(root.query); }
+            }
+            if root.busy: StyledButton {
+                text: "Cancelar";
+                enabled: true;
+                clicked => { root.cancel-requested(); }
+            }
+        }
+
+        if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+        if !root.has-api-key: Text {
+            text: "Sin clave de SteamGridDB se intentará buscar arte en Lutris.";
+            color: Theme.warning; wrap: word-wrap;
+        }
+
+        if root.games.length > 0: VerticalBox {
+            padding: 0px; spacing: 4px;
+            Text { text: "Elige el juego de SteamGridDB"; color: Theme.text; font-weight: 600; }
+            ScrollView {
+                height: 74px;
+                HorizontalBox {
+                    padding: 0px; spacing: 6px;
+                    for game in root.games: FocusScope {
+                        width: 190px; height: 64px;
+                        accessible-role: button; accessible-label: game.label;
+                        accessible-action-default => { root.game-selected(game.path); }
+                        Rectangle {
+                            width: parent.width; height: parent.height;
+                            background: game.selected ? Theme.accent-soft : Theme.surface-glass;
+                            border-radius: Theme.radius-small;
+                            VerticalBox { x: 8px; y: 6px; width: parent.width - 16px; height: parent.height - 12px; padding: 0px; alignment: center;
+                                Text { text: game.label; color: Theme.text; overflow: elide; }
+                                Text { text: game.score; color: Theme.text-muted; overflow: elide; }
+                            }
+                            TouchArea { width: parent.width; height: parent.height; clicked => { root.game-selected(game.path); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalBox {
+            padding: 0px; spacing: 12px; vertical-stretch: 1;
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.input; border-color: Theme.border; border-width: 1px;
+                border-radius: Theme.radius-small;
+                VerticalBox {
+                    x: 10px; y: 10px;
+                    width: max(0px, parent.width - 20px); height: max(0px, parent.height - 20px);
+                    padding: 0px; spacing: 6px;
+                    Text { text: "Resultados"; color: Theme.text; font-weight: 600; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        for candidate in root.results: candidate-row := FocusScope {
+                            width: parent.width; height: 48px;
+                            accessible-role: button;
+                            accessible-label: candidate.label;
+                            accessible-checkable: true;
+                            accessible-checked: candidate.selected;
+                            accessible-action-default => { root.selection-changed(candidate.path, !candidate.selected); }
+                            key-pressed(event) => {
+                                if event.text == Key.Return || event.text == Key.Space {
+                                    root.selection-changed(candidate.path, !candidate.selected);
+                                    accept
+                                } else { reject }
+                            }
+                            Rectangle {
+                                width: parent.width; height: parent.height;
+                                background: candidate.selected ? Theme.accent-soft : Theme.surface-glass;
+                                border-radius: Theme.radius-small;
+                                border-width: candidate-row.has-focus ? 2px : 0px;
+                                border-color: Theme.accent;
+                            HorizontalBox {
+                                padding-left: 8px; padding-right: 8px; spacing: 8px;
+                                VerticalBox {
+                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                    Text { text: candidate.label; color: Theme.text; overflow: elide; }
+                                    Text { text: candidate.score; color: Theme.text-muted; overflow: elide; }
+                                }
+                                TouchArea {
+                                    width: parent.width; height: parent.height;
+                                    clicked => {
+                                        candidate-row.focus();
+                                        root.selection-changed(candidate.path, !candidate.selected);
+                                    }
+                                }
+                            }
+                            }
+                        }
+                        if root.results.length == 0: Text {
+                            text: root.state == 1 ? "Buscando resultados…" : root.state == 2 ? "No se encontraron resultados." : root.state == 3 ? "No se pudo completar la búsqueda." : "Los resultados aparecerán aquí.";
+                            color: Theme.text-muted; wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: 150px;
+                background: Theme.input; border-color: Theme.border; border-width: 1px;
+                border-radius: Theme.radius-small;
+                VerticalBox {
+                    x: 8px; y: 8px; width: max(0px, parent.width - 16px); height: max(0px, parent.height - 16px);
+                    padding: 0px; spacing: 6px;
+                    Text { text: "Vista previa"; color: Theme.text; font-weight: 600; }
+                    Rectangle {
+                        vertical-stretch: 1; background: Theme.thumbnail-background; border-radius: Theme.radius-small;
+                        if root.preview-available: Image {
+                            source: root.preview-image; image-fit: contain;
+                            width: parent.width; height: parent.height;
+                        }
+                        if !root.preview-available: Text {
+                            text: "Sin imagen"; color: Theme.text-muted;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    Text { text: root.preview-title; color: Theme.text; overflow: elide; }
+                    Text { text: root.preview-detail; color: Theme.text-muted; wrap: word-wrap; }
+                }
+            }
+        }
+
+        HorizontalBox {
+            alignment: end; padding: 0px; spacing: 8px;
+            StyledButton { text: "Aplicar"; accent: true; enabled: root.can-apply && !root.busy; clicked => { root.apply-requested(); } }
+        }
+    }
+}

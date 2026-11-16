@@ -36,6 +36,7 @@ fn resolve_font_family() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
     use super::resolve_font_family;
 
     #[cfg(not(windows))]

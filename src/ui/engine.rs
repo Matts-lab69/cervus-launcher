@@ -29,6 +29,10 @@ pub struct UiEngine {
     optibep_detection_inflight: std::collections::HashSet<String>,
     optibep_detection_target: Option<String>,
     optibep_detection_generation: u64,
+    unreal_operations: std::collections::HashSet<String>,
+    unreal_status: HashMap<String, String>,
+    unreal_anticheat: HashMap<String, bool>,
+    unreal_detection_inflight: std::collections::HashSet<String>,
 }
 
 impl UiEngine {
@@ -37,6 +41,21 @@ impl UiEngine {
     }
     pub fn optibep_busy(&self, id: &str) -> bool {
         self.optibep_operations.contains_key(id)
+    }
+    pub fn unreal_busy(&self, id: &str) -> bool {
+        self.unreal_operations.contains(id)
+    }
+    pub fn has_active_mutations(&self) -> bool {
+        !self.optibep_operations.is_empty() || !self.unreal_operations.is_empty()
+    }
+    pub fn unreal_status(&self, id: &str) -> &str {
+        self.unreal_status
+            .get(id)
+            .map(String::as_str)
+            .unwrap_or("Experimental · selección manual requerida")
+    }
+    pub fn unreal_anticheat_active(&self, id: &str) -> bool {
+        self.unreal_anticheat.get(id).copied().unwrap_or(false)
     }
     pub fn optibep_installed(&self, id: &str) -> bool {
         self.optibep_installed.get(id).copied().unwrap_or(false)
@@ -93,6 +112,10 @@ impl UiEngine {
             optibep_detection_inflight: std::collections::HashSet::new(),
             optibep_detection_target: None,
             optibep_detection_generation: 0,
+            unreal_operations: std::collections::HashSet::new(),
+            unreal_status: HashMap::new(),
+            unreal_anticheat: HashMap::new(),
+            unreal_detection_inflight: std::collections::HashSet::new(),
         }
     }
 
@@ -206,6 +229,73 @@ impl UiEngine {
                 }
                 self.controller.edit(game)
             }
+            Command::ApplyManualArtwork { game_id, path } => {
+                let snapshot = self.controller.snapshot();
+                if snapshot.config.selected_game.as_deref() != Some(game_id.as_str()) {
+                    self.controller
+                        .report_result(Err("La selección cambió; no se aplicó la portada.".into()));
+                    return false;
+                }
+                let Ok(id) = GameId::parse(&game_id) else {
+                    return false;
+                };
+                let cache = self.data_dir.join("cache").join("artwork-manual");
+                let canonical_cache = match cache.canonicalize() {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.controller.report_result(Err(format!(
+                            "No se pudo validar el cache de portadas: {error}"
+                        )));
+                        return false;
+                    }
+                };
+                let canonical_path = match path.canonicalize() {
+                    Ok(path) if path.starts_with(&canonical_cache) && path.is_file() => path,
+                    _ => {
+                        self.controller.report_result(Err(
+                            "La imagen seleccionada no pertenece al cache de portadas.".into(),
+                        ));
+                        return false;
+                    }
+                };
+                match std::fs::symlink_metadata(&canonical_path) {
+                    Ok(metadata)
+                        if metadata.is_file()
+                            && !is_link_or_reparse(&metadata)
+                            && metadata.len() > 0
+                            && metadata.len() <= 16 * 1024 * 1024 => {}
+                    _ => {
+                        self.controller.report_result(Err(
+                            "El archivo de portada no es seguro o supera el límite.".into(),
+                        ));
+                        return false;
+                    }
+                }
+                let mut signature = [0u8; 8];
+                let signature_len = std::fs::File::open(&canonical_path)
+                    .and_then(|mut file| std::io::Read::read(&mut file, &mut signature))
+                    .unwrap_or_default();
+                let signature = &signature[..signature_len];
+                let valid_image = signature.starts_with(b"\x89PNG\r\n\x1a\n")
+                    || signature.starts_with(b"\xff\xd8\xff");
+                if !valid_image {
+                    self.controller.report_result(Err(
+                        "El archivo elegido no es una imagen PNG o JPEG válida.".into(),
+                    ));
+                    return false;
+                }
+                let Some(mut game) = snapshot
+                    .library
+                    .and_then(|library| library.find(&id).cloned())
+                else {
+                    return false;
+                };
+                if snapshot.config.selected_game.as_deref() != Some(game_id.as_str()) {
+                    return false;
+                }
+                game.cover = Some(canonical_path);
+                self.controller.edit(game)
+            }
             Command::Filter(filter) => self.controller.set_filter(filter),
             Command::Add(game) => self.controller.add(game).map(|_| ()),
             Command::Edit(game) => self.controller.edit(game),
@@ -268,6 +358,12 @@ impl UiEngine {
                 self.controller.update_config(config)
             }
             Command::Launch(value) => {
+                if self.unreal_busy(&value) {
+                    self.controller.report_result(Err(
+                        "Espera a que termine Unreal Optimizer antes de iniciar el juego.".into(),
+                    ));
+                    return false;
+                }
                 if self.optibep_busy(&value) {
                     self.controller.report_result(Err(
                         "Espera a que termine la operación de OptiBep antes de iniciar el juego."
@@ -404,6 +500,49 @@ impl UiEngine {
                 }
                 return false;
             }
+            Command::UnrealOptimizer {
+                id,
+                action,
+                profile,
+                read_only,
+                confirmed_anticheat,
+            } => self.begin_unreal(id, action, profile, read_only, confirmed_anticheat),
+            Command::UnrealConfigPicked {
+                id,
+                action,
+                profile,
+                read_only,
+                confirmed_anticheat,
+                path,
+            } => self.start_unreal_operation(
+                id,
+                action,
+                profile,
+                read_only,
+                confirmed_anticheat,
+                path,
+            ),
+            Command::UnrealOptimizerCompleted {
+                id,
+                status,
+                success,
+            } => {
+                self.unreal_operations.remove(&id);
+                self.unreal_status.insert(id, status.clone());
+                self.controller
+                    .report_result(if success { Ok(()) } else { Err(status) });
+                return false;
+            }
+            Command::UnrealDetectionCompleted {
+                id,
+                anticheat,
+                status,
+            } => {
+                self.unreal_detection_inflight.remove(&id);
+                self.unreal_anticheat.insert(id.clone(), anticheat);
+                self.unreal_status.insert(id, status);
+                return false;
+            }
             Command::Stop(value) => {
                 let result = parse_id(&value).and_then(|id| self.controller.stop(&id));
                 match &result {
@@ -456,8 +595,8 @@ impl UiEngine {
                 return false;
             }
             Command::PrepareClose => {
-                if !self.optibep_operations.is_empty() {
-                    Err("Espera a que finalice la operación de OptiBep antes de cerrar.".into())
+                if self.has_active_mutations() {
+                    Err("Espera a que finalicen las operaciones de OptiBep y Unreal Optimizer antes de cerrar.".into())
                 } else if self.launching() {
                     self.cancel_launch();
                     self.controller.checkpoint();
@@ -476,9 +615,10 @@ impl UiEngine {
                 }
             }
             Command::Shutdown => {
-                if !self.optibep_operations.is_empty() {
+                if self.has_active_mutations() {
                     self.controller.report_result(Err(
-                        "No se puede cerrar durante una operación de OptiBep.".into(),
+                        "No se puede cerrar durante una operación de OptiBep o Unreal Optimizer."
+                            .into(),
                     ));
                     return false;
                 }
@@ -503,6 +643,232 @@ impl UiEngine {
         false
     }
 
+    fn begin_unreal(
+        &mut self,
+        id: String,
+        action: String,
+        profile: i32,
+        read_only: bool,
+        confirmed_anticheat: bool,
+    ) -> Result<(), String> {
+        if !cfg!(windows) {
+            return Err("Unreal Optimizer solo está disponible en Windows.".into());
+        }
+        if action != "apply" && action != "restore" {
+            return Err("Operación Unreal no válida.".into());
+        }
+        let game_id = parse_id(&id)?;
+        self.ensure_no_mutating_operation(&id)?;
+        let snapshot = self.controller.snapshot();
+        if snapshot.running.contains(&game_id) || self.launch_tokens.contains_key(&id) {
+            return Err("El juego está activo o iniciándose.".into());
+        }
+        let game_name = snapshot
+            .library
+            .and_then(|library| library.find(&game_id).cloned())
+            .ok_or(crate::ui::copy::GAME_NOT_FOUND)?
+            .name;
+        if !self.unreal_operations.insert(id.clone()) {
+            return Err("Ya hay una operación Unreal en curso.".into());
+        }
+        self.unreal_status.insert(
+            id.clone(),
+            "Selecciona explícitamente GameUserSettings.ini".into(),
+        );
+        let dialog = match self.dialogs.request(
+            DialogPurpose::UnrealConfig,
+            "Selecciona GameUserSettings.ini".into(),
+        ) {
+            Ok(dialog) => dialog,
+            Err(error) => {
+                self.unreal_operations.remove(&id);
+                return Err(format!("No se pudo abrir el selector: {error:?}"));
+            }
+        };
+        let sender = self.sender.clone();
+        let selected_id = id.clone();
+        let result = std::thread::Builder::new()
+            .name("cervus-unreal-picker".into())
+            .spawn(move || {
+                let picked = dialog
+                    .receiver
+                    .recv()
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| format!("{error:?}")));
+                match picked {
+                    Ok(Some(path)) => {
+                        let description = format!(
+                            "Juego: {game_name}\nArchivo seleccionado: {}\n\nSe modificará solo este archivo. Confirma que pertenece a este juego.",
+                            path.display()
+                        );
+                        let confirmed = rfd::MessageDialog::new()
+                            .set_title("Confirmar archivo de configuración")
+                            .set_description(description)
+                            .set_buttons(rfd::MessageButtons::YesNo)
+                            .show() == rfd::MessageDialogResult::Yes;
+                        if !confirmed {
+                            let _ = sender.send(Command::UnrealOptimizerCompleted {
+                                id: selected_id,
+                                status: "Operación cancelada; no se modificó ningún archivo".into(),
+                                success: false,
+                            });
+                            return;
+                        }
+                        let _ = sender.send(Command::UnrealConfigPicked {
+                            id: selected_id,
+                            action,
+                            profile,
+                            read_only,
+                            confirmed_anticheat,
+                            path,
+                        });
+                    }
+                    Ok(None) => {
+                        let _ = sender.send(Command::UnrealOptimizerCompleted {
+                            id: selected_id,
+                            status: "Selección cancelada".into(),
+                            success: false,
+                        });
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Command::UnrealOptimizerCompleted {
+                            id: selected_id,
+                            status: error,
+                            success: false,
+                        });
+                    }
+                }
+            });
+        if let Err(error) = result {
+            self.unreal_operations.remove(&id);
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    fn start_unreal_operation(
+        &mut self,
+        id: String,
+        action: String,
+        profile: i32,
+        read_only: bool,
+        confirmed_anticheat: bool,
+        target: PathBuf,
+    ) -> Result<(), String> {
+        let result = self.start_unreal_operation_inner(
+            id.clone(),
+            action,
+            profile,
+            read_only,
+            confirmed_anticheat,
+            target,
+        );
+        if result.is_err() {
+            self.unreal_operations.remove(&id);
+        }
+        result
+    }
+
+    fn start_unreal_operation_inner(
+        &mut self,
+        id: String,
+        action: String,
+        profile: i32,
+        read_only: bool,
+        confirmed_anticheat: bool,
+        target: PathBuf,
+    ) -> Result<(), String> {
+        if !is_game_user_settings(&target) {
+            self.unreal_operations.remove(&id);
+            return Err(
+                "Debes seleccionar un archivo llamado exactamente GameUserSettings.ini.".into(),
+            );
+        }
+        let game_id = parse_id(&id)?;
+        let snapshot = self.controller.snapshot();
+        if snapshot.running.contains(&game_id) || self.launch_tokens.contains_key(&id) {
+            self.unreal_operations.remove(&id);
+            return Err("El juego está activo o iniciándose.".into());
+        }
+        let game = snapshot
+            .library
+            .and_then(|library| library.find(&game_id).cloned())
+            .ok_or(crate::ui::copy::GAME_NOT_FOUND)?;
+        let journal = self.data_dir.join("unreal-optimizer").join(&id);
+        #[cfg(not(windows))]
+        let _ = (
+            &action,
+            profile,
+            read_only,
+            confirmed_anticheat,
+            &game,
+            &journal,
+        );
+        let sender = self.sender.clone();
+        let operation_id = id.clone();
+        std::thread::Builder::new()
+            .name("cervus-unreal-worker".into())
+            .spawn(move || {
+                let result = (|| -> Result<(), String> {
+                    #[cfg(not(windows))]
+                    return Err("Unreal Optimizer solo está disponible en Windows.".into());
+                    #[cfg(windows)]
+                    {
+                        use crate::infra::unreal_optimizer::ScalabilityProfile as Profile;
+                        if crate::infra::optibep_process::executable_is_running(&game.executable)
+                            .map_err(|e| e.to_string())?
+                        {
+                            return Err("El proceso del juego sigue activo.".into());
+                        }
+                        if action == "apply" {
+                            let detection =
+                                crate::infra::unreal_detection::detect_unreal_in_directory(
+                                    &game.install_dir,
+                                )
+                                .map_err(|e| e.to_string())?;
+                            if !detection.is_unreal() {
+                                return Err("No se confirmó que el juego use Unreal Engine.".into());
+                            }
+                            if !detection.anti_cheats.is_empty() && !confirmed_anticheat {
+                                return Err(
+                                    "Anticheat detectado; confirma explícitamente para continuar."
+                                        .into(),
+                                );
+                            }
+                            let profile = match profile {
+                                0 => Profile::LOW,
+                                1 => Profile::BALANCED,
+                                _ => Profile::HIGH,
+                            };
+                            crate::infra::unreal_optimizer::apply_with_read_only(
+                                &target, &journal, profile, false, false, read_only,
+                            )
+                            .map_err(|e| e.to_string())
+                        } else {
+                            crate::infra::unreal_optimizer::restore_profile(
+                                &target, &journal, false,
+                            )
+                            .map_err(|e| e.to_string())
+                        }
+                    }
+                })();
+                let status = result
+                    .as_ref()
+                    .map(|_| "Operación completada".to_owned())
+                    .unwrap_or_else(Clone::clone);
+                let _ = sender.send(Command::UnrealOptimizerCompleted {
+                    id: operation_id,
+                    status,
+                    success: result.is_ok(),
+                });
+            })
+            .map_err(|error| {
+                self.unreal_operations.remove(&id);
+                error.to_string()
+            })?;
+        Ok(())
+    }
+
     fn begin_optibep(&mut self, value: &str, action: &str, variant: i32) -> Result<(), String> {
         if cfg!(not(windows)) {
             return Err("OptiBep solo está disponible en Windows.".into());
@@ -511,9 +877,7 @@ impl UiEngine {
             return Err("Operación OptiBep no válida.".into());
         }
         let id = parse_id(value)?;
-        if self.optibep_busy(value) {
-            return Err("Ya hay una operación OptiBep para este juego.".into());
-        }
+        self.ensure_no_mutating_operation(value)?;
         let snapshot = self.controller.snapshot();
         if snapshot.running.iter().any(|running| running == &id) {
             return Err("No se puede modificar OptiBep mientras el juego está activo.".into());
@@ -616,6 +980,16 @@ impl UiEngine {
         Ok(())
     }
 
+    fn ensure_no_mutating_operation(&self, id: &str) -> Result<(), String> {
+        if self.optibep_busy(id) {
+            return Err("Ya hay una operación OptiBep para este juego.".into());
+        }
+        if self.unreal_busy(id) {
+            return Err("Ya hay una operación Unreal para este juego.".into());
+        }
+        Ok(())
+    }
+
     pub fn request_selected_optibep_detection(&mut self) {
         let snapshot = self.controller.snapshot();
         let selected_id = snapshot.config.selected_game.unwrap_or_default();
@@ -679,6 +1053,52 @@ impl UiEngine {
             self.optibep_detection_inflight.remove(&selected_id);
             self.optibep_suggestions
                 .insert(selected_id, "No se pudo iniciar la detección.".into());
+        }
+    }
+
+    pub fn request_selected_unreal_detection(&mut self) {
+        let snapshot = self.controller.snapshot();
+        let selected = snapshot.config.selected_game.unwrap_or_default();
+        if selected.is_empty()
+            || self.unreal_anticheat.contains_key(&selected)
+            || !self.unreal_detection_inflight.insert(selected.clone())
+        {
+            return;
+        }
+        let Ok(game_id) = parse_id(&selected) else {
+            self.unreal_detection_inflight.remove(&selected);
+            return;
+        };
+        let Some(game) = snapshot
+            .library
+            .and_then(|library| library.find(&game_id).cloned())
+        else {
+            self.unreal_detection_inflight.remove(&selected);
+            return;
+        };
+        let sender = self.sender.clone();
+        let detection_id = selected.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("cervus-unreal-detect".into())
+            .spawn(move || {
+                let (anticheat, status) = match crate::infra::unreal_detection::detect_unreal_in_directory(&game.install_dir) {
+                    Ok(detection) if detection.is_unreal() => {
+                        let active = !detection.anti_cheats.is_empty();
+                        let status = if active {
+                            "Unreal confirmado; anticheat detectado. La detección no es exhaustiva."
+                        } else {
+                            "Unreal confirmado; anticheat no confirmado. La detección no es exhaustiva."
+                        };
+                        (active, status.to_owned())
+                    }
+                    Ok(_) => (false, "Unreal no confirmado; anticheat no confirmado. La detección no es exhaustiva.".into()),
+                    Err(error) => (false, format!("Detección incompleta; anticheat no confirmado: {error}")),
+                };
+                let _ = sender.send(Command::UnrealDetectionCompleted { id: detection_id, anticheat, status });
+            })
+        {
+            self.unreal_detection_inflight.remove(&selected);
+            tracing::warn!(error = %error, "Unable to start Unreal detection worker");
         }
     }
 
@@ -864,6 +1284,9 @@ impl UiEngine {
                         self.workflow.draft.icon = path.to_string_lossy().into_owned();
                         self.validate();
                     }
+                    DialogPurpose::UnrealConfig => {
+                        return Err("Selector Unreal fuera del flujo de formulario.".into());
+                    }
                 }
             }
             TaskResult::Folder(result) => {
@@ -940,6 +1363,11 @@ impl UiEngine {
 
 fn parse_id(value: &str) -> Result<GameId, String> {
     GameId::parse(value).map_err(|e| e.to_string())
+}
+
+fn is_game_user_settings(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("GameUserSettings.ini"))
 }
 
 fn unity_suggestion(detection: crate::infra::unity_detection::UnityDetection) -> String {
@@ -1026,6 +1454,17 @@ fn has_install_journal(executable: &Path) -> bool {
 }
 
 #[cfg(windows)]
+fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+#[cfg(windows)]
 fn open_directory(path: &Path) -> Result<(), String> {
     if !path.is_dir() {
         return Err(crate::ui::copy::FOLDER_DOES_NOT_EXIST.into());
@@ -1053,7 +1492,7 @@ mod tests {
     use crate::infra::errors::InfraError;
     use crate::infra::library_store::MemoryLibraryStore;
     use crate::ui::controller_worker::ControllerCommand;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::ExitStatus;
     use std::sync::{mpsc, Arc};
 
@@ -1125,6 +1564,123 @@ mod tests {
 
         assert!(!engine.handle(ControllerCommand::PrepareClose));
         assert!(engine.optibep_busy(&id));
+    }
+
+    #[test]
+    fn launch_is_blocked_while_unreal_operation_is_active() {
+        let mut engine = test_engine();
+        let game = Game::new(
+            GameId::random(),
+            "Unreal test",
+            "/not-used/unreal.exe".into(),
+        )
+        .unwrap();
+        let id = game.id.to_string();
+        engine.controller.add(game).unwrap();
+        engine.unreal_operations.insert(id.clone());
+        assert!(!engine.handle(ControllerCommand::Launch(id.clone())));
+        assert!(!engine.launching());
+        assert!(engine
+            .controller
+            .snapshot()
+            .status
+            .unwrap()
+            .contains("Unreal Optimizer"));
+    }
+
+    #[test]
+    fn close_and_shutdown_wait_for_unreal_operation_to_finish() {
+        let mut engine = test_engine();
+        let id = GameId::random().to_string();
+        engine.unreal_operations.insert(id.clone());
+        assert!(engine.has_active_mutations());
+
+        assert!(!engine.handle(ControllerCommand::PrepareClose));
+        assert!(engine.unreal_busy(&id));
+        assert!(!engine.handle(ControllerCommand::Shutdown));
+        assert!(engine.unreal_busy(&id));
+        assert!(engine
+            .controller
+            .snapshot()
+            .status
+            .unwrap_or_default()
+            .contains("Unreal Optimizer"));
+    }
+
+    #[test]
+    fn manual_cover_apply_requires_current_selection_and_cache_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut engine = test_engine();
+        engine.data_dir = temp.path().to_path_buf();
+        let game = Game::new(GameId::random(), "Artwork test", "/not-used/art.exe".into()).unwrap();
+        let id = game.id.to_string();
+        engine.controller.add(game).unwrap();
+        engine.handle(ControllerCommand::Select(Some(id.clone())));
+        let cache = temp.path().join("cache/artwork-manual");
+        std::fs::create_dir_all(&cache).unwrap();
+        let image = cache.join("manual-grid-test.png");
+        std::fs::write(&image, b"\x89PNG\r\n\x1a\nmock").unwrap();
+
+        assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
+            game_id: "another-game-id".into(),
+            path: image.clone(),
+        }));
+        assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
+            game_id: id.clone(),
+            path: temp.path().join("outside.png"),
+        }));
+        assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
+            game_id: id.clone(),
+            path: image.clone(),
+        }));
+        let current = engine.controller.snapshot();
+        let library = current.library.unwrap();
+        let game = library.find(&GameId::parse(&id).unwrap()).unwrap();
+        assert_eq!(game.cover.as_deref(), Some(image.as_path()));
+    }
+
+    #[test]
+    fn optibep_and_unreal_mutations_block_each_other_for_the_same_game() {
+        let mut engine = test_engine();
+        let id = GameId::random().to_string();
+        engine
+            .optibep_operations
+            .insert(id.clone(), "install".into());
+        assert!(engine
+            .ensure_no_mutating_operation(&id)
+            .unwrap_err()
+            .contains("OptiBep"));
+        engine.optibep_operations.remove(&id);
+        engine.unreal_operations.insert(id.clone());
+        assert!(engine
+            .ensure_no_mutating_operation(&id)
+            .unwrap_err()
+            .contains("Unreal"));
+    }
+
+    #[test]
+    fn picker_result_errors_always_clear_unreal_busy_state() {
+        let mut engine = test_engine();
+        let path = PathBuf::from("GameUserSettings.ini");
+        engine.unreal_operations.insert("invalid-id".into());
+        assert!(engine
+            .start_unreal_operation(
+                "invalid-id".into(),
+                "apply".into(),
+                0,
+                false,
+                true,
+                path.clone()
+            )
+            .is_err());
+        assert!(!engine.unreal_busy("invalid-id"));
+
+        let missing_id = GameId::random().to_string();
+        engine.unreal_operations.insert(missing_id.clone());
+        assert!(engine
+            .start_unreal_operation(missing_id.clone(), "apply".into(), 0, false, true, path)
+            .is_err());
+        assert!(!engine.unreal_busy(&missing_id));
     }
 
     #[cfg(not(windows))]
@@ -1209,5 +1765,18 @@ mod tests {
         assert!(super::has_install_journal(&executable));
         std::fs::write(directory.path().join(".optibep-install.json"), b"invalid").unwrap();
         assert!(!super::has_install_journal(&executable));
+    }
+
+    #[test]
+    fn unreal_target_requires_the_explicit_game_user_settings_filename() {
+        assert!(super::is_game_user_settings(Path::new(
+            "C:/Users/test/GameUserSettings.ini"
+        )));
+        assert!(!super::is_game_user_settings(Path::new(
+            "C:/Users/test/Engine.ini"
+        )));
+        assert!(!super::is_game_user_settings(Path::new(
+            "C:/Users/test/GameUserSettings.ini.bak"
+        )));
     }
 }

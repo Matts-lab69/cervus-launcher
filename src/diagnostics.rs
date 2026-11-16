@@ -207,7 +207,7 @@ fn tracing_output() -> std::io::Result<Box<dyn Write + Send>> {
         .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(None)))
         .clone();
     let flush = FLUSH_REQUEST
-        .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(None)))
+        .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(Vec::new())))
         .clone();
     Ok(Box::new(session::SessionWriter::new(
         &directory, request, flush,

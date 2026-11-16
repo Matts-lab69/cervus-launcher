@@ -1,4 +1,6 @@
-use cervus_launcher::infra::steam::{discover, discover_from_root, library_roots, parse_vdf};
+#[cfg(not(windows))]
+use cervus_launcher::infra::steam::discover;
+use cervus_launcher::infra::steam::{discover_from_root, library_roots, parse_vdf};
 use std::fs;
 use tempfile::tempdir;
 
