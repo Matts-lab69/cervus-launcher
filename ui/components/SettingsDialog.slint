@@ -49,7 +49,7 @@ export component SettingsDialog inherits ScrollView {
                         border-width: 1px;
                         border-color: root.theme-mode == i || appearance-option.has-focus ? Theme.accent : Theme.accent-outline;
                         background: root.theme-mode == i ? Theme.accent-soft : appearance-pointer.has-hover ? Theme.accent-glow : Theme.input;
-                        Text { width: parent.width; height: parent.height; text: label; color: Theme.text; font-weight: root.theme-mode == i ? 700 : 400; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { width: parent.width; height: parent.height; text: label; color: Theme.text; font-weight: root.theme-mode == i ? 700 : 400; horizontal-alignment: center; vertical-alignment: center; overflow: elide; Tooltip { text: @markdown("\{label}"); } }
                         appearance-pointer := TouchArea { clicked => { appearance-option.focus(); root.theme-mode = i; root.theme-changed(); } }
                     }
                     key-pressed(event) => {
@@ -144,8 +144,8 @@ export component SettingsDialog inherits ScrollView {
             TextInput { accessible-name: "Clave API de SteamGridDB"; placeholder-text: "Pega una clave nueva para guardarla"; password: true; text <=> root.sgdb-key-input; }
             HorizontalBox {
                 padding: 0px; spacing: 8px;
-                StyledButton { text: "Guardar clave"; clicked => { root.sgdb-key-action("save", root.sgdb-key-input); root.sgdb-key-input = ""; } }
-                StyledButton { text: "Eliminar clave"; clicked => { root.sgdb-key-action("clear", ""); } }
+                StyledButton { horizontal-stretch: 1; text: "Guardar clave"; clicked => { root.sgdb-key-action("save", root.sgdb-key-input); root.sgdb-key-input = ""; } }
+                StyledButton { horizontal-stretch: 1; text: "Eliminar clave"; clicked => { root.sgdb-key-action("clear", ""); } }
             }
             Text { text: "Se guarda localmente en la configuración de Windows."; color: Theme.text-muted; wrap: word-wrap; }
         }

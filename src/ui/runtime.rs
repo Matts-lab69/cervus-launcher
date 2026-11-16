@@ -245,6 +245,8 @@ fn publish(
     let unreal_busy = engine.unreal_busy(&selected_optibep_id);
     let unreal_status = engine.unreal_status(&selected_optibep_id).to_owned();
     let unreal_anticheat_active = engine.unreal_anticheat_active(&selected_optibep_id);
+    let show_optibep = engine.show_optibep(&selected_optibep_id);
+    let show_unreal = engine.show_unreal(&selected_optibep_id);
     let media_generation = media.generation();
     let media_keys = media.keys();
     let rejected_ids = media.rejected_ids();
@@ -284,6 +286,8 @@ fn publish(
         ui.set_unreal_busy(unreal_busy);
         ui.set_unreal_status(unreal_status.into());
         ui.set_unreal_anticheat_active(unreal_anticheat_active);
+        ui.set_show_optibep(show_optibep);
+        ui.set_show_unreal(show_unreal);
     });
 }
 

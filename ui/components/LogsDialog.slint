@@ -13,12 +13,13 @@ export component LogsDialog inherits VerticalBox {
     HorizontalBox {
         padding: 0px; spacing: 8px;
         StyledSelector {
+            horizontal-stretch: 1;
             accessible-name: Texts.log-level;
             model: [Texts.log-error, Texts.log-warning, Texts.log-information, Texts.log-debug, Texts.log-trace];
             current-index <=> root.filter;
             selected => { root.refresh(root.filter); }
         }
-        StyledButton { text: Texts.refresh-logs; clicked => { root.refresh(root.filter); } }
+        StyledButton { horizontal-stretch: 1; text: Texts.refresh-logs; clicked => { root.refresh(root.filter); } }
     }
     logs-scroll := ScrollView {
         vertical-stretch: 1;
@@ -26,7 +27,7 @@ export component LogsDialog inherits VerticalBox {
         Text {
             width: max(0px, logs-scroll.visible-width - 12px);
             text: root.content == "" ? Texts.empty-logs : root.content;
-            color: Theme.text; wrap: word-wrap;
+            color: Theme.text; wrap: word-wrap; overflow: elide;
         }
     }
 }

@@ -53,6 +53,8 @@ export component MainWindow inherits Window {
     in property <string> unreal-status: "Experimental · sin modificar";
     in property <bool> unreal-busy: false;
     in property <bool> unreal-anticheat-active: false;
+    in property <bool> show-optibep: true;
+    in property <bool> show-unreal: true;
     in property <int> search-store-index: 0;
     in property <int> total-games;
     in property <bool> loading;
@@ -122,7 +124,9 @@ export component MainWindow inherits Window {
     callback logs-action(string, int);
     callback sgdb-key-action(string, string);
     out property <bool> detail-visible: root.selected-id != "";
-    out property <length> detail-panel-width: root.detail-visible ? 280px : 0px;
+    in-out property <bool> game-settings-open: false;
+    in-out property <int> game-settings-category: 0;
+    out property <length> detail-panel-width: root.detail-visible ? (root.game-settings-open ? min(620px, max(280px, root.width - (root.sidebar-collapsed ? 64px : 220px) - 180px)) : 280px) : 0px;
     callback form-changed(FormData);
     callback submit-form();
     callback candidate-selected(string);
@@ -209,7 +213,7 @@ export component MainWindow inherits Window {
                     counts: root.navigation-counts;
                     games: root.games;
                     selected-id: root.selected-id;
-                    game-selected(id) => { root.selected-id = id; root.action("select", id); }
+                    game-selected(id) => { if root.selected-id != id { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
                     section-changed(index) => { root.preferences-changed(index, root.sort-index, root.list-view, root.theme-mode); }
                     folder-import => { root.action("import-folder", ""); }
                     steam-import => { root.action("import-steam", ""); }
@@ -219,7 +223,7 @@ export component MainWindow inherits Window {
                 }
                 Rectangle {
                     x: sidebar.width; y: 0px;
-                    width: parent.width - sidebar.width - root.detail-panel-width;
+                    width: max(0px, parent.width - sidebar.width - root.detail-panel-width);
                     height: parent.height;
                 VerticalBox {
                     width: parent.width; height: parent.height;
@@ -242,7 +246,7 @@ export component MainWindow inherits Window {
                             viewport-y: library-scroll.content-y;
                             viewport-height: library-scroll.visible-height;
                             visible-range(first, last) => { root.visible-range-changed(first, last); }
-                            select(id) => { root.selected-id = id; root.action("select", id); }
+                            select(id) => { if root.selected-id != id { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
                             activate(id, running) => { root.action(running ? "stop" : "play", id); }
                         }
                     }
@@ -257,15 +261,17 @@ export component MainWindow inherits Window {
                 }
                 }
                     if root.detail-visible: Rectangle {
-                    x: parent.width - 280px;
+                    x: parent.width - root.detail-panel-width;
                     y: 0px; height: parent.height;
                     width: root.detail-panel-width;
                     background: Theme.surface-glass;
                     Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.accent-outline; }
                     detail-scroll := ScrollView {
                     content-width: max(0px, self.visible-width - 12px);
-                    GameDetail {
-                        width: max(0px, detail-scroll.visible-width - 12px);
+                     GameDetail {
+                         width: max(0px, detail-scroll.visible-width - 12px);
+                         settings-open <=> root.game-settings-open;
+                         selected-category <=> root.game-settings-category;
                         name: root.detail.name; initial: root.detail.initial; cover: root.detail.cover;
                         tint: root.detail.tint; source: root.detail.source; playtime: root.detail.playtime;
                         last-played: root.detail.last-played; error: root.detail.error;
@@ -279,13 +285,15 @@ export component MainWindow inherits Window {
                           unreal-status: root.unreal-status;
                           unreal-busy: root.unreal-busy;
                           unreal-anticheat-active: root.unreal-anticheat-active;
+                          show-optibep: root.show-optibep;
+                          show-unreal: root.show-unreal;
                           unreal-action(command, profile, read_only, confirmed) => { root.action("unreal-" + command + ":" + profile + ":" + (read_only ? "true" : "false") + ":" + (confirmed ? "true" : "false"), root.selected-id); }
                          optibep-action(command, variant) => { root.action("optibep-" + command + ":" + variant, root.selected-id); }
                          optibep-variant-changed(variant) => { root.action("optibep-variant:" + variant, root.selected-id); }
                         search-store-index: root.search-store-index;
                         search-store-changed(index) => { root.search-store-changed(index); }
                          missing: root.detail.missing; running: root.detail.running; favorite: root.detail.favorite;
-                        close-requested => { root.selected-id = ""; root.action("select", ""); }
+                         close-requested => { root.game-settings-open = false; root.selected-id = ""; root.action("select", ""); }
                         action(command) => { root.action(command, root.selected-id); }
                     }
                     }
@@ -550,7 +558,8 @@ export component MainWindow inherits Window {
             } else if root.modal-open {
                 if event.text == Key.Escape { root.action("cancel", ""); root.dialog = ""; accept } else { reject }
             } else {
-                if event.text == Key.Escape && root.selected-id != "" { root.selected-id = ""; root.action("select", ""); accept }
+                if event.text == Key.Escape && root.game-settings-open { root.game-settings-open = false; accept }
+                else if event.text == Key.Escape && root.selected-id != "" { root.selected-id = ""; root.action("select", ""); accept }
                 else if event.modifiers.control && event.text == "n" { root.action("add", ""); accept }
                 else if event.modifiers.control && event.text == "f" { root.action("focus-search", ""); root.focus-search-request += 1; accept }
                 else if event.modifiers.control && event.text == "b" { root.sidebar-collapsed = !root.sidebar-collapsed; accept }

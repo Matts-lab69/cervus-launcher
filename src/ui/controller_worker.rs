@@ -76,6 +76,7 @@ pub enum ControllerCommand {
         installed: bool,
         detected_variant: Option<i32>,
         protected: bool,
+        unity_detected: Option<bool>,
     },
     OptiBepVariantSelected {
         id: String,
@@ -105,6 +106,7 @@ pub enum ControllerCommand {
         id: String,
         anticheat: bool,
         status: String,
+        unreal_detected: Option<bool>,
     },
     Stop(String),
     OpenFolder(Option<String>),

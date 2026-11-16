@@ -69,7 +69,7 @@ export component Sidebar inherits VerticalBox {
         Rectangle { x: 0px; width: 3px; height: parent.height; background: Theme.accent; visible: root.section == i || row.has-focus; }
         TouchArea { clicked => { row.focus(); root.section = i; root.section-changed(i); } }
         Icon { name: ["all-games", "star", "recent", "most-played"][i]; size: 20px; x: 10px; y: 11px; icon-color: root.section == i ? Theme.accent : Theme.text; }
-        if !root.collapsed: Text { x: 40px; y: 0px; width: parent.width - 48px; height: parent.height; text: label; color: root.section == i ? Theme.text : Theme.secondary; vertical-alignment: center; }
+        if !root.collapsed: Text { x: 40px; y: 0px; width: max(0px, parent.width - 48px); height: parent.height; text: label; color: root.section == i ? Theme.text : Theme.secondary; vertical-alignment: center; overflow: elide; }
         Tooltip { text: @markdown("\{label}"); }
         }
     }

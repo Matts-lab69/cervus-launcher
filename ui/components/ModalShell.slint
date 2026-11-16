@@ -13,10 +13,10 @@ export component ModalShell inherits Rectangle {
     background: Theme.overlay;
     TouchArea { clicked => { } }
     panel := Rectangle {
-        x: (parent.width - min(root.panel-width, parent.width - 32px)) / 2;
-        y: (parent.height - min(root.panel-height, parent.height - 32px)) / 2;
-        width: min(root.panel-width, parent.width - 32px);
-        height: min(root.panel-height, parent.height - 32px);
+        x: (parent.width - min(root.panel-width, max(0px, parent.width - 32px))) / 2;
+        y: (parent.height - min(root.panel-height, max(0px, parent.height - 32px))) / 2;
+        width: min(root.panel-width, max(0px, parent.width - 32px));
+        height: min(root.panel-height, max(0px, parent.height - 32px));
         background: Theme.surface; border-radius: Theme.radius-large;
         border-width: 1px; border-color: Theme.accent-outline;
         @children

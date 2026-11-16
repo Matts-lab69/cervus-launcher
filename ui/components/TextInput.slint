@@ -39,7 +39,7 @@ export component TheTextInput inherits FocusScope {
         }
         if root.text == "" && !input.has-focus && root.placeholder-text != "": Text {
             x: root.text-inset; y: 2px; width: max(0px, parent.width - root.text-inset - 10px); height: parent.height - 4px;
-            text: root.placeholder-text; color: Theme.placeholder; vertical-alignment: center;
+            text: root.placeholder-text; color: Theme.placeholder; vertical-alignment: center; overflow: elide;
         }
     }
 }

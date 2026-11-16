@@ -25,6 +25,7 @@ pub struct UiEngine {
     optibep_variants: HashMap<String, i32>,
     optibep_suggestions: HashMap<String, String>,
     optibep_detected_variants: HashMap<String, Option<i32>>,
+    unity_detected: HashMap<String, Option<bool>>,
     optibep_protected: std::collections::HashSet<String>,
     optibep_detection_inflight: std::collections::HashSet<String>,
     optibep_detection_target: Option<String>,
@@ -32,6 +33,7 @@ pub struct UiEngine {
     unreal_operations: std::collections::HashSet<String>,
     unreal_status: HashMap<String, String>,
     unreal_anticheat: HashMap<String, bool>,
+    unreal_detected: HashMap<String, Option<bool>>,
     unreal_detection_inflight: std::collections::HashSet<String>,
 }
 
@@ -59,6 +61,13 @@ impl UiEngine {
     }
     pub fn optibep_installed(&self, id: &str) -> bool {
         self.optibep_installed.get(id).copied().unwrap_or(false)
+    }
+    pub fn show_optibep(&self, id: &str) -> bool {
+        self.optibep_installed(id) || self.unity_detected.get(id).copied().flatten() != Some(false)
+    }
+    pub fn show_unreal(&self, id: &str) -> bool {
+        unreal_recovery_present(&self.data_dir, id)
+            || self.unreal_detected.get(id).copied().flatten() != Some(false)
     }
     pub fn optibep_enabled(&self, id: &str) -> bool {
         cfg!(windows) && self.optibep_installed(id)
@@ -108,6 +117,7 @@ impl UiEngine {
             optibep_variants: HashMap::new(),
             optibep_suggestions: HashMap::new(),
             optibep_detected_variants: HashMap::new(),
+            unity_detected: HashMap::new(),
             optibep_protected: std::collections::HashSet::new(),
             optibep_detection_inflight: std::collections::HashSet::new(),
             optibep_detection_target: None,
@@ -115,6 +125,7 @@ impl UiEngine {
             unreal_operations: std::collections::HashSet::new(),
             unreal_status: HashMap::new(),
             unreal_anticheat: HashMap::new(),
+            unreal_detected: HashMap::new(),
             unreal_detection_inflight: std::collections::HashSet::new(),
         }
     }
@@ -465,6 +476,7 @@ impl UiEngine {
                 installed,
                 detected_variant,
                 protected,
+                unity_detected,
             } => {
                 self.optibep_detection_inflight.remove(&id);
                 let selected = self
@@ -481,6 +493,7 @@ impl UiEngine {
                     self.optibep_installed.insert(id.clone(), installed);
                     self.optibep_detected_variants
                         .insert(id.clone(), detected_variant);
+                    self.unity_detected.insert(id.clone(), unity_detected);
                     if protected {
                         self.optibep_protected.insert(id.clone());
                     } else {
@@ -537,10 +550,12 @@ impl UiEngine {
                 id,
                 anticheat,
                 status,
+                unreal_detected,
             } => {
                 self.unreal_detection_inflight.remove(&id);
                 self.unreal_anticheat.insert(id.clone(), anticheat);
-                self.unreal_status.insert(id, status);
+                self.unreal_status.insert(id.clone(), status);
+                self.unreal_detected.insert(id, unreal_detected);
                 return false;
             }
             Command::Stop(value) => {
@@ -1030,13 +1045,18 @@ impl UiEngine {
                     &game.install_dir,
                     &game.executable,
                 );
-                let (suggestion, detected_variant) = match detected {
+                let (suggestion, detected_variant, unity_detected) = match detected {
                     Ok(detection) => {
                         let variant = exact_variant(&detection);
+                        let unity = detection.is_unity;
                         let text = unity_suggestion(detection);
-                        (text, variant)
+                        (text, variant, Some(unity))
                     }
-                    Err(_) => ("Detección incierta: no instales a ciegas.".into(), None),
+                    Err(_) => (
+                        "Detección incierta: no instales a ciegas.".into(),
+                        None,
+                        None,
+                    ),
                 };
                 let protected = is_optibep_protected(&game.name, &game.install_dir, &game.notes);
                 let installed = has_install_journal(&game.executable);
@@ -1047,6 +1067,7 @@ impl UiEngine {
                     installed,
                     detected_variant,
                     protected,
+                    unity_detected,
                 });
             });
         if spawned.is_err() {
@@ -1081,7 +1102,7 @@ impl UiEngine {
         if let Err(error) = std::thread::Builder::new()
             .name("cervus-unreal-detect".into())
             .spawn(move || {
-                let (anticheat, status) = match crate::infra::unreal_detection::detect_unreal_in_directory(&game.install_dir) {
+                let (anticheat, status, unreal_detected) = match crate::infra::unreal_detection::detect_unreal_in_directory(&game.install_dir) {
                     Ok(detection) if detection.is_unreal() => {
                         let active = !detection.anti_cheats.is_empty();
                         let status = if active {
@@ -1089,12 +1110,12 @@ impl UiEngine {
                         } else {
                             "Unreal confirmado; anticheat no confirmado. La detección no es exhaustiva."
                         };
-                        (active, status.to_owned())
+                        (active, status.to_owned(), Some(true))
                     }
-                    Ok(_) => (false, "Unreal no confirmado; anticheat no confirmado. La detección no es exhaustiva.".into()),
-                    Err(error) => (false, format!("Detección incompleta; anticheat no confirmado: {error}")),
+                    Ok(_) => (false, "Unreal no confirmado; anticheat no confirmado. La detección no es exhaustiva.".into(), Some(false)),
+                    Err(error) => (false, format!("Detección incompleta; anticheat no confirmado: {error}"), None),
                 };
-                let _ = sender.send(Command::UnrealDetectionCompleted { id: detection_id, anticheat, status });
+                let _ = sender.send(Command::UnrealDetectionCompleted { id: detection_id, anticheat, status, unreal_detected });
             })
         {
             self.unreal_detection_inflight.remove(&selected);
@@ -1361,6 +1382,17 @@ impl UiEngine {
     }
 }
 
+fn unreal_recovery_present(data_dir: &Path, id: &str) -> bool {
+    let journal_dir = data_dir.join("unreal-optimizer").join(id);
+    [
+        "unreal-optimizer.journal",
+        "unreal-optimizer.journal.tmp",
+        "unreal-optimizer.original",
+    ]
+    .iter()
+    .any(|name| journal_dir.join(name).exists())
+}
+
 fn parse_id(value: &str) -> Result<GameId, String> {
     GameId::parse(value).map_err(|e| e.to_string())
 }
@@ -1495,6 +1527,25 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::ExitStatus;
     use std::sync::{mpsc, Arc};
+
+    #[test]
+    fn unreal_panel_stays_available_for_recovery_or_uncertain_detection() {
+        let temp = tempfile::tempdir().unwrap();
+        let store: Arc<dyn LibraryStore> =
+            Arc::new(MemoryLibraryStore::new(None, AppConfig::new()));
+        let mut controller = AppController::new(store.clone(), Arc::new(NoopLauncher));
+        controller.load();
+        let (sender, _) = mpsc::channel();
+        let mut engine = UiEngine::new(controller, store, temp.path().to_path_buf(), sender);
+        engine.unreal_detected.insert("game".into(), Some(false));
+        assert!(!engine.show_unreal("game"));
+        let journal_dir = temp.path().join("unreal-optimizer").join("game");
+        std::fs::create_dir_all(&journal_dir).unwrap();
+        std::fs::write(journal_dir.join("unreal-optimizer.journal"), b"journal").unwrap();
+        assert!(engine.show_unreal("game"));
+        engine.unreal_detected.insert("uncertain".into(), None);
+        assert!(engine.show_unreal("uncertain"));
+    }
 
     fn test_engine() -> UiEngine {
         let store: Arc<dyn LibraryStore> =

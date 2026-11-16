@@ -13,7 +13,7 @@ export component StyledButton inherits FocusScope {
     vertical-stretch: 0;
     horizontal-stretch: 0;
     preferred-width: label.preferred-width + 28px;
-    min-width: label.preferred-width + 28px;
+    min-width: 40px;
     accessible-role: button;
     accessible-label: self.text;
     property <bool> hovered: touch-area.has-hover;
@@ -39,8 +39,10 @@ export component StyledButton inherits FocusScope {
             color: !root.enabled ? Theme.disabled-text : root.on-error || root.destructive ? Theme.on-error : root.accent || root.selected ? Theme.foreground-on(parent.background) : Theme.button-text;
             horizontal-alignment: center;
             vertical-alignment: center;
-            x: 12px; width: parent.width - 24px; height: parent.height;
+            x: 12px; width: max(0px, parent.width - 24px); height: parent.height;
+            overflow: elide;
         }
+        Tooltip { text: @markdown("\{root.text}"); }
         touch-area := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
     }
     key-pressed(event) => {

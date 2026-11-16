@@ -18,7 +18,7 @@ export component StyledSelector inherits FocusScope {
     accessible-label: root.accessible-name;
     accessible-action-default => { root.focus(); if root.is-open { root.close-popup(); } else { root.show-popup(); } }
     preferred-width: current-label.preferred-width + 42px;
-    min-width: current-label.preferred-width + 42px;
+    min-width: 48px;
     property <string> current-text: root.model.length > root.current-index && root.current-index >= 0 ? root.model[root.current-index] : "";
     property <int> draft-index: 0;
     property <bool> pressed-while-open: false;
@@ -31,7 +31,8 @@ export component StyledSelector inherits FocusScope {
     Rectangle {
         background: Theme.input; border-width: root.has-focus ? 2px : 1px;
         border-color: root.has-focus ? Theme.accent : Theme.border; border-radius: Theme.radius-small;
-        current-label := Text { x: 10px; width: parent.width - 42px; height: parent.height; text: root.current-text; color: Theme.text; vertical-alignment: center; }
+        current-label := Text { x: 10px; width: max(0px, parent.width - 42px); height: parent.height; text: root.current-text; color: Theme.text; vertical-alignment: center; overflow: elide; }
+        Tooltip { text: @markdown("\{root.current-text}"); }
         Text { x: parent.width - 30px; width: 20px; height: parent.height; text: root.is-open ? "⌃" : "⌄"; color: Theme.text; vertical-alignment: center; horizontal-alignment: center; }
         TouchArea {
             pointer-event(event) => { if event.kind == PointerEventKind.down { root.pressed-while-open = root.is-open; } }

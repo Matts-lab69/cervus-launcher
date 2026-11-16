@@ -24,7 +24,7 @@ export component StyledCheckBox inherits FocusScope {
             border-radius: 4px;
             if root.checked: Text { text: "✓"; color: Theme.on-accent; horizontal-alignment: center; vertical-alignment: center; }
         }
-        if root.text != "": Text { text: root.text; color: root.enabled ? Theme.text : Theme.disabled-text; vertical-alignment: center; }
+        if root.text != "": Text { text: root.text; color: root.enabled ? Theme.text : Theme.disabled-text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; Tooltip { text: @markdown("\{root.text}"); } }
         TouchArea { enabled: root.enabled; clicked => { root.toggle(); } }
     }
     key-pressed(event) => {

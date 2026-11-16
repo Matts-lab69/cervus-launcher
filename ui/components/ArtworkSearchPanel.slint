@@ -169,7 +169,7 @@ export component ArtworkSearchPanel inherits Rectangle {
                         }
                     }
                     Text { text: root.preview-title; color: Theme.text; overflow: elide; }
-                    Text { text: root.preview-detail; color: Theme.text-muted; wrap: word-wrap; }
+                    Text { text: root.preview-detail; color: Theme.text-muted; overflow: elide; Tooltip { text: @markdown("\{root.preview-detail}"); } }
                 }
             }
         }

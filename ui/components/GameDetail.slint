@@ -30,7 +30,11 @@ export component GameDetail inherits VerticalBox {
     in property <string> unreal-status: "Experimental · no aplicado";
     in property <bool> unreal-busy: false;
     in property <bool> unreal-anticheat-active: false;
+    in property <bool> show-optibep: true;
+    in property <bool> show-unreal: true;
     in-out property <int> search-store-index: 0;
+    in-out property <int> selected-category: 0;
+    in-out property <bool> settings-open: false;
     callback action(string);
     callback search-store-changed(int);
     callback optibep-action(string, int);
@@ -44,7 +48,7 @@ export component GameDetail inherits VerticalBox {
         Text { text: root.name; color: Theme.text; font-size: 1.5rem; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; overflow: elide; Tooltip { text: @markdown("\{root.name}"); } }
         IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.close-requested(); } }
     }
-    HorizontalBox {
+    if !root.settings-open: HorizontalBox {
         padding: 0px; alignment: center;
         Rectangle {
         width: min(parent.width, 176px); height: min(parent.width, 176px) * 1.5;
@@ -53,7 +57,7 @@ export component GameDetail inherits VerticalBox {
         if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 2.5rem; horizontal-alignment: center; vertical-alignment: center; }
         }
     }
-    VerticalBox {
+    if !root.settings-open: VerticalBox {
         padding: 0px; spacing: 4px; alignment: start; vertical-stretch: 0;
         HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.source; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.source; color: Theme.text; horizontal-alignment: right; } }
         HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.playtime; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.playtime; color: Theme.text; horizontal-alignment: right; } }
@@ -62,7 +66,40 @@ export component GameDetail inherits VerticalBox {
     }
     if root.missing: Text { text: Texts.file-missing; color: Theme.warning; wrap: word-wrap; }
     if root.error != "": Text { text: root.error; color: Theme.error; wrap: word-wrap; }
-    OptiBepPanel {
+    if !root.settings-open: StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
+    if root.running: Text { text: Texts.running; color: Theme.success; }
+    if !root.settings-open: StyledButton { text: "Ajustes del juego"; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
+    if root.settings-open: HorizontalBox {
+        width: max(0px, root.width - 32px);
+        padding: 0px; spacing: 8px; vertical-stretch: 1; horizontal-stretch: 1;
+        VerticalBox {
+            width: min(112px, parent.width * 0.32); padding: 0px; spacing: 4px; alignment: start;
+            StyledButton { text: "General"; selected: root.selected-category == 0; horizontal-stretch: 1; clicked => { root.selected-category = 0; } }
+            StyledButton { text: "Optimización"; selected: root.selected-category == 1; horizontal-stretch: 1; clicked => { root.selected-category = 1; } }
+            StyledButton { text: "Arte"; selected: root.selected-category == 2; horizontal-stretch: 1; clicked => { root.selected-category = 2; } }
+            StyledButton { text: "Accesos"; selected: root.selected-category == 3; horizontal-stretch: 1; clicked => { root.selected-category = 3; } }
+            StyledButton { text: "Estadísticas"; selected: root.selected-category == 4; horizontal-stretch: 1; clicked => { root.selected-category = 4; } }
+            StyledButton { text: "Archivos"; selected: root.selected-category == 5; horizontal-stretch: 1; clicked => { root.selected-category = 5; } }
+        }
+        VerticalBox {
+            horizontal-stretch: 1; vertical-stretch: 1; min-width: 200px;
+            VerticalBox {
+                padding: 0px; spacing: 8px; alignment: start; horizontal-stretch: 1;
+                StyledButton { text: "Cerrar ajustes"; horizontal-stretch: 1; clicked => { root.settings-open = false; } }
+                if root.selected-category == 0: VerticalBox {
+                    padding: 0px; spacing: 8px; horizontal-stretch: 1;
+                    HorizontalBox { padding: 0px; spacing: 8px;
+                        IconButton { icon-name: root.favorite ? "star-filled" : "star"; checkable: true; accessible-name: root.favorite ? Texts.unfavorite : Texts.favorite; selected: root.favorite; clicked => { root.action("favorite"); } }
+                        IconButton { icon-name: "edit"; accessible-name: Texts.edit; clicked => { root.action("edit"); } }
+                    }
+                    Text { text: "Buscar en tienda"; color: Theme.secondary; }
+                    StyledSelector { model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"]; current-index: root.search-store-index; horizontal-stretch: 1; selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); } }
+                    StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
+                }
+                if root.selected-category == 1: VerticalBox {
+                    padding: 0px; spacing: 8px; horizontal-stretch: 1;
+                    if !root.show-optibep && !root.show-unreal: Text { text: "No se detectaron optimizaciones compatibles para este juego."; color: Theme.text-muted; wrap: word-wrap; }
+                    if root.show-optibep: OptiBepPanel {
         variant <=> root.optibep-variant;
         installed: root.optibep-installed;
         detection-suggestion: root.optibep-suggestion;
@@ -72,35 +109,30 @@ export component GameDetail inherits VerticalBox {
         can-install: root.optibep-can-install;
         action(command, variant) => { root.optibep-action(command, variant); }
         variant-changed(variant) => { root.optibep-variant-changed(variant); }
-    }
-    UnrealOptimizerPanel {
+                    }
+                    if root.show-unreal: UnrealOptimizerPanel {
         status: root.unreal-status;
         busy: root.unreal-busy || root.running;
         anticheat-active: root.unreal-anticheat-active;
         action(command, profile, read_only, confirmed) => { root.unreal-action(command, profile, read_only, confirmed); }
-    }
-    Text { text: "Buscar en tienda"; color: Theme.secondary; }
-    StyledSelector {
-        model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"];
-        current-index: root.search-store-index;
-        horizontal-stretch: 1;
-        selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); }
-    }
-    StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
-    StyledButton { text: "Buscar portada manualmente"; horizontal-stretch: 1; clicked => { root.action("artwork"); } }
-    StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
-    if root.running: Text { text: Texts.running; color: Theme.success; }
-    HorizontalBox { padding: 0px; spacing: 8px;
-        StyledButton { text: "Crear accesos"; horizontal-stretch: 1; clicked => { root.action("create-shortcuts"); } }
-        StyledButton { text: "Quitar accesos"; horizontal-stretch: 1; clicked => { root.action("remove-shortcuts"); } }
-    }
-    HorizontalBox {
-        padding: 0px;
-        height: 40px;
-        spacing: 8px;
-        IconButton { icon-name: root.favorite ? "star-filled" : "star"; checkable: true; accessible-name: root.favorite ? Texts.unfavorite : Texts.favorite; selected: root.favorite; clicked => { root.action("favorite"); } }
-        IconButton { icon-name: "edit"; accessible-name: Texts.edit; clicked => { root.action("edit"); } }
-        IconButton { icon-name: "open-folder"; accessible-name: Texts.open-folder; clicked => { root.action("open-game-folder"); } }
-        IconButton { icon-name: "trash"; accessible-name: Texts.remove; enabled: !root.running; clicked => { root.action("remove"); } }
+                    }
+                }
+                if root.selected-category == 2: StyledButton { text: "Buscar portada manualmente"; horizontal-stretch: 1; clicked => { root.action("artwork"); } }
+                if root.selected-category == 3: HorizontalBox { padding: 0px; spacing: 8px; horizontal-stretch: 1;
+                    StyledButton { text: "Crear accesos"; horizontal-stretch: 1; clicked => { root.action("create-shortcuts"); } }
+                    StyledButton { text: "Quitar accesos"; horizontal-stretch: 1; clicked => { root.action("remove-shortcuts"); } }
+                }
+                if root.selected-category == 4: VerticalBox { padding: 0px; spacing: 4px; horizontal-stretch: 1;
+                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.source; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.source; color: Theme.text; horizontal-alignment: right; } }
+                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.playtime; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.playtime; color: Theme.text; horizontal-alignment: right; } }
+                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.last-played-label; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.last-played; color: Theme.text; horizontal-alignment: right; } }
+                    if root.size != "": HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.install-size; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.size; color: Theme.text; horizontal-alignment: right; } }
+                }
+                if root.selected-category == 5: HorizontalBox { padding: 0px; height: 40px; spacing: 8px; horizontal-stretch: 1;
+                    IconButton { icon-name: "open-folder"; accessible-name: Texts.open-folder; clicked => { root.action("open-game-folder"); } }
+                    IconButton { icon-name: "trash"; accessible-name: Texts.remove; enabled: !root.running; clicked => { root.action("remove"); } }
+                }
+            }
+        }
     }
 }
