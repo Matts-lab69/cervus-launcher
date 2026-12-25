@@ -37,6 +37,12 @@ fn rejects_oversized_library_and_manifest_before_utf8_parsing() {
         .contains("supera el límite"));
 }
 
+fn vdf_path(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', r"\\")
+        .replace('"', r#"\""#)
+}
+
 #[test]
 fn old_and_new_library_formats_deduplicate_roots() {
     let temp = tempdir().unwrap();
@@ -44,14 +50,14 @@ fn old_and_new_library_formats_deduplicate_roots() {
     let external = temp.path().join("external");
     let old = format!(
         "\"libraryfolders\" {{ \"0\" \"{}\" \"1\" \"{}\" }}",
-        base.display(),
-        external.display()
+        vdf_path(&base),
+        vdf_path(&external)
     );
     let roots = library_roots(&base, &old).unwrap();
     assert_eq!(roots, vec![base.clone(), external.clone()]);
     let newer = format!(
         "\"libraryfolders\" {{ \"1\" {{ \"path\" \"{}\" }} }}",
-        external.display()
+        vdf_path(&external)
     );
     assert_eq!(library_roots(&base, &newer).unwrap(), vec![base, external]);
 }
@@ -117,7 +123,10 @@ fn discovers_installed_manifests_and_scans_games_only() {
         game.source,
         cervus_launcher::domain::game::GameSource::Steam { app_id: 10 }
     ));
-    assert_eq!(game.install_dir, common.join("Café Game"));
+    assert_eq!(
+        game.install_dir,
+        common.join("Café Game").canonicalize().unwrap()
+    );
 }
 
 #[cfg(unix)]

@@ -1100,6 +1100,8 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let image = cache.join("manual-grid-test.png");
         std::fs::write(&image, b"\x89PNG\r\n\x1a\nmock").unwrap();
+        let outside = temp.path().join("outside.png");
+        std::fs::write(&outside, b"\x89PNG\r\n\x1a\nmock").unwrap();
 
         assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
             game_id: "another-game-id".into(),
@@ -1107,8 +1109,14 @@ mod tests {
         }));
         assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
             game_id: id.clone(),
-            path: temp.path().join("outside.png"),
+            path: outside,
         }));
+        let rejected = engine.controller.snapshot().library.unwrap();
+        assert!(rejected
+            .find(&GameId::parse(&id).unwrap())
+            .unwrap()
+            .cover
+            .is_none());
         assert!(!engine.handle(ControllerCommand::ApplyManualArtwork {
             game_id: id.clone(),
             path: image.clone(),
@@ -1116,7 +1124,12 @@ mod tests {
         let current = engine.controller.snapshot();
         let library = current.library.unwrap();
         let game = library.find(&GameId::parse(&id).unwrap()).unwrap();
-        assert_eq!(game.cover.as_deref(), Some(image.as_path()));
+        // Engine persists the validated canonical path. Windows temporary
+        // directories may have short names and canonicalize to extended paths.
+        assert_eq!(
+            game.cover.as_deref(),
+            Some(image.canonicalize().unwrap().as_path())
+        );
     }
 
     #[test]

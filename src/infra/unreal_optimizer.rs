@@ -348,7 +348,12 @@ fn apply_profile(
     let journal = journal_dir.join(JOURNAL_NAME);
     reject_existing_link(&journal)?;
     if journal.exists() {
-        let (phase, recorded, before, applied, _) = read_journal(journal_dir)?;
+        let (phase, recorded, before, applied, readonly) = read_journal(journal_dir)?;
+        if readonly && !preserve_read_only {
+            return Err(OptimizerError::Unsafe(
+                "archivo de solo lectura requiere opt-in".into(),
+            ));
+        }
         if recorded != target || !phase.starts_with("APPLY_") {
             return Err(OptimizerError::Recovery(
                 "journal incompatible con apply".into(),
@@ -422,7 +427,7 @@ fn apply_profile(
             "el INI cambió durante la preparación".into(),
         ));
     }
-    atomic_replace(&stage, target)?;
+    replace_test_target(&stage, target, was_read_only)?;
     persist_record(
         journal_dir,
         "APPLY_RENAMED",
@@ -564,7 +569,7 @@ fn resume_apply(
     if digest(&fs::read(target).map_err(|e| io(target, e))?) != before {
         return Err(OptimizerError::Recovery("cambio externo".into()));
     }
-    atomic_replace(&stage, target)?;
+    replace_test_target(&stage, target, readonly)?;
     persist_record(dir, "APPLY_RENAMED", target, &backup, &bytes, readonly)?;
     finish_apply_permissions(target, dir, readonly)
 }
@@ -778,24 +783,7 @@ fn restore(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
         return Err(OptimizerError::Recovery("cambio externo".into()));
     }
     if revalidated == applied {
-        #[cfg(windows)]
-        {
-            let previous = fs::metadata(target)
-                .map_err(|e| io(target, e))?
-                .permissions();
-            restore_replace_transaction(
-                previous.clone(),
-                || {
-                    let mut writable = previous.clone();
-                    clear_windows_readonly(&mut writable);
-                    fs::set_permissions(target, writable).map_err(|e| io(target, e))
-                },
-                |old| fs::set_permissions(target, old).map_err(|e| io(target, e)),
-                || atomic_replace(&temp, target),
-            )?;
-        }
-        #[cfg(not(windows))]
-        atomic_replace(&temp, target)?;
+        replace_test_target(&temp, target, true)?;
     }
     let mut permissions = fs::metadata(&original_path)
         .map_err(|e| io(&original_path, e))?
@@ -828,8 +816,66 @@ fn restore(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
     }
     fs::remove_file(journal_dir.join(JOURNAL_NAME))
         .map_err(|e| io(&journal_dir.join(JOURNAL_NAME), e))?;
-    fs::remove_file(&original_path).map_err(|e| io(&original_path, e))?;
+    remove_test_backup(&original_path)?;
     Ok(())
+}
+
+// This transaction backend exists only in unit tests. Windows ReplaceFileW
+// requires a writable destination. Clear the blocking attribute only for an
+// already authorized read-only transaction and restore it if replacement fails.
+#[cfg(test)]
+fn replace_test_target(
+    stage: &Path,
+    target: &Path,
+    allow_read_only: bool,
+) -> Result<(), OptimizerError> {
+    regular_non_link(target)?;
+    let previous = fs::metadata(target)
+        .map_err(|e| io(target, e))?
+        .permissions();
+    if previous.readonly() && !allow_read_only {
+        return Err(OptimizerError::Unsafe(
+            "archivo de solo lectura requiere opt-in".into(),
+        ));
+    }
+    #[cfg(windows)]
+    if previous.readonly() {
+        return restore_replace_transaction(
+            previous.clone(),
+            || {
+                let mut writable = previous;
+                clear_windows_readonly(&mut writable);
+                fs::set_permissions(target, writable).map_err(|e| io(target, e))
+            },
+            |old| fs::set_permissions(target, old).map_err(|e| io(target, e)),
+            || atomic_replace(stage, target),
+        );
+    }
+    atomic_replace(stage, target)
+}
+
+#[cfg(test)]
+fn remove_test_backup(path: &Path) -> Result<(), OptimizerError> {
+    regular_non_link(path)?;
+    #[cfg(windows)]
+    {
+        let previous = fs::metadata(path).map_err(|e| io(path, e))?.permissions();
+        if previous.readonly() {
+            // The backup's original permission state has already been
+            // restored to the target and its digest verified.
+            return restore_replace_transaction(
+                previous.clone(),
+                || {
+                    let mut writable = previous;
+                    clear_windows_readonly(&mut writable);
+                    fs::set_permissions(path, writable).map_err(|e| io(path, e))
+                },
+                |old| fs::set_permissions(path, old).map_err(|e| io(path, e)),
+                || fs::remove_file(path).map_err(|e| io(path, e)),
+            );
+        }
+    }
+    fs::remove_file(path).map_err(|e| io(path, e))
 }
 
 #[cfg(test)]
@@ -1135,8 +1181,18 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&target, permissions).unwrap();
         assert!(apply(&target, &journal, ScalabilityProfile::LOW, false, false).is_err());
-        apply(&target, &journal, ScalabilityProfile::LOW, false, true).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"[Other]\n");
         assert!(fs::metadata(&target).unwrap().permissions().readonly());
+        assert!(!journal.join(JOURNAL_NAME).exists());
+        apply(&target, &journal, ScalabilityProfile::LOW, false, true).unwrap();
+        assert_ne!(fs::read(&target).unwrap(), b"[Other]\n");
+        assert!(fs::metadata(&target).unwrap().permissions().readonly());
+        assert!(apply(&target, &journal, ScalabilityProfile::LOW, false, false).is_err());
+        restore_profile(&target, &journal, false).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"[Other]\n");
+        assert!(fs::metadata(&target).unwrap().permissions().readonly());
+        assert!(!journal.join(JOURNAL_NAME).exists());
+        assert!(!journal.join(BACKUP_NAME).exists());
     }
 
     #[cfg(unix)]

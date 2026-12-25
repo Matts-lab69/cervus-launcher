@@ -33,18 +33,18 @@ fn capture(window: &Rc<MinimalSoftwareWindow>, width: u32, height: u32, name: &s
         .iter()
         .flat_map(|pixel| [pixel.0, pixel.1, pixel.2])
         .collect();
-    let output = std::env::var_os("CERVUS_FOCUS_CAPTURE_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp/opencode/cervus-focus-captures"));
-    std::fs::create_dir_all(&output).unwrap();
-    image::save_buffer(
-        output.join(format!("{name}.png")),
-        &bytes,
-        width,
-        height,
-        image::ColorType::Rgb8,
-    )
-    .unwrap();
+    if let Some(output) = std::env::var_os("CERVUS_FOCUS_CAPTURE_DIR").map(std::path::PathBuf::from)
+    {
+        std::fs::create_dir_all(&output).unwrap();
+        image::save_buffer(
+            output.join(format!("{name}.png")),
+            &bytes,
+            width,
+            height,
+            image::ColorType::Rgb8,
+        )
+        .unwrap();
+    }
     bytes
 }
 

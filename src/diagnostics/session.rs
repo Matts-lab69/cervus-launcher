@@ -156,12 +156,21 @@ mod tests {
             .unwrap();
         writer.write_all(b"next").unwrap();
         writer.flush().unwrap();
-        let mut sizes = fs::read_dir(dir.path())
+        // Windows directory enumeration can report a stale size for an open
+        // file. Measure the actual handle, then close it before reading both
+        // complete segments to verify size and content directly.
+        assert_eq!(writer.file.metadata().unwrap().len(), 4);
+        let active_path = writer.path.clone();
+        drop(writer);
+        assert_eq!(fs::read(&active_path).unwrap(), b"next");
+        let mut segments = fs::read_dir(dir.path())
             .unwrap()
-            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
             .collect::<Vec<_>>();
-        sizes.sort_unstable();
-        assert_eq!(sizes, vec![4, SEGMENT_BYTES]);
+        segments.sort_unstable_by_key(Vec::len);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0], b"next");
+        assert_eq!(segments[1], vec![b'x'; SEGMENT_BYTES as usize]);
     }
 
     #[test]
