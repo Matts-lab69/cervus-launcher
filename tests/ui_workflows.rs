@@ -277,6 +277,9 @@ fn manual_artwork_application_requires_selected_game_and_cached_image() {
     std::fs::create_dir_all(&cache).unwrap();
     let image = cache.join("cover.png");
     std::fs::write(&image, b"\x89PNG\r\n\x1a\nfixture").unwrap();
+    // The engine stores the validated canonical path; Windows may expand
+    // a short temporary-directory name into a full extended path.
+    let expected_cover = image.canonicalize().unwrap();
 
     app.handle(Command::ApplyManualArtwork {
         game_id: id.clone(),
@@ -284,7 +287,7 @@ fn manual_artwork_application_requires_selected_game_and_cached_image() {
     });
     assert_eq!(
         store.load_library().unwrap().games[0].cover.as_deref(),
-        Some(image.as_path())
+        Some(expected_cover.as_path())
     );
 
     let outside = temp.path().join("outside.png");
@@ -299,6 +302,11 @@ fn manual_artwork_application_requires_selected_game_and_cached_image() {
         .status
         .unwrap()
         .contains("cache de portadas"));
+    assert_eq!(
+        store.load_library().unwrap().games[0].cover.as_deref(),
+        Some(expected_cover.as_path()),
+        "rejecting an out-of-cache image must preserve the valid cover"
+    );
 }
 
 #[test]
