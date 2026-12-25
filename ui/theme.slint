@@ -1,6 +1,10 @@
 import { Palette as SystemPalette } from "std-widgets.slint";
 
 export global Theme {
+    in-out property <string> floating-label-text: "";
+    in-out property <string> floating-label-owner: "";
+    in-out property <length> floating-label-x: 0px;
+    in-out property <length> floating-label-y: 0px;
     out property <[string]> accent-presets: ["#e5484d", "#f06b5b", "#d99a2b", "#79a84a", "#35a889", "#329bb5", "#547bd1", "#9270c8"];
     out property <[color]> accent-preset-colors: [#e5484d, #f06b5b, #d99a2b, #79a84a, #35a889, #329bb5, #547bd1, #9270c8];
     pure function linear-channel(channel: int) -> float {
@@ -36,6 +40,20 @@ export global Theme {
         let l = self.luminance(value);
         (1.05 / (l + 0.05)) >= ((l + 0.05) / 0.05) ? #ffffff : #000000
     }
+    public pure function accent-indicator(value: color, background: color) -> color {
+        let accent = value.with-alpha(1.0);
+        let target = self.contrast(#ffffff, background) >= self.contrast(#000000, background) ? #ffffff : #000000;
+        self.contrast(accent, background) >= 3.0 ? accent
+            : self.contrast(accent.mix(target, 0.9), background) >= 3.0 ? accent.mix(target, 0.9)
+            : self.contrast(accent.mix(target, 0.8), background) >= 3.0 ? accent.mix(target, 0.8)
+            : self.contrast(accent.mix(target, 0.7), background) >= 3.0 ? accent.mix(target, 0.7)
+            : self.contrast(accent.mix(target, 0.6), background) >= 3.0 ? accent.mix(target, 0.6)
+            : self.contrast(accent.mix(target, 0.5), background) >= 3.0 ? accent.mix(target, 0.5)
+            : self.contrast(accent.mix(target, 0.4), background) >= 3.0 ? accent.mix(target, 0.4)
+            : self.contrast(accent.mix(target, 0.3), background) >= 3.0 ? accent.mix(target, 0.3)
+            : self.contrast(accent.mix(target, 0.2), background) >= 3.0 ? accent.mix(target, 0.2)
+            : self.contrast(accent.mix(target, 0.1), background) >= 3.0 ? accent.mix(target, 0.1) : target
+    }
     public pure function accent-fill(hovered: bool, pressed: bool) -> color {
         let amount = pressed ? 0.10 : hovered ? 0.05 : 0.0;
         self.resolved-accent.with-alpha(1.0).mix(#ffffff, 1.0 - amount)
@@ -44,6 +62,8 @@ export global Theme {
     in property <color> configured-accent: #e5484d;
     in property <color> resolved-accent: #e5484d;
     in property <bool> reduced-effects: false;
+    in property <length> window-width: 1280px;
+    in property <length> window-height: 720px;
     out property <color> benchmark-marker: #00ff00;
     out property <bool> dark: mode == 0 ? SystemPalette.color-scheme == ColorScheme.dark : mode == 2;
 
@@ -64,13 +84,13 @@ export global Theme {
     out property <color> scrim: #000000a6;
     out property <color> surface-glass: dark ? #ffffff10 : #ffffff18;
     out property <color> surface-glass-hover: dark ? #ffffff23 : #ffffff23;
-    out property <color> border-glass: #ffffff2d;
+    out property <color> border-glass: self.accent-outline;
     out property <color> text-muted: dark ? #d0d0d0 : #474747;
     out property <color> light-surface: #ffffff;
-    out property <color> dark-surface: #303030;
+    out property <color> dark-surface: #151315;
     out property <color> surface: dark ? self.dark-surface : self.light-surface;
     out property <color> light-surface-raised: #efeeec;
-    out property <color> dark-surface-raised: #383838;
+    out property <color> dark-surface-raised: #1c191b;
     out property <color> surface-raised: dark ? self.dark-surface-raised : self.light-surface-raised;
 
     out property <color> light-text: #241c22;
@@ -99,13 +119,13 @@ export global Theme {
     out property <color> on-accent: self.foreground-on(self.accent);
 
     out property <color> light-button: #e7e5e2;
-    out property <color> dark-button: #444342;
+    out property <color> dark-button: #292528;
     out property <color> button: dark ? self.dark-button : self.light-button;
     out property <color> light-button-hover: #d8d5d1;
-    out property <color> dark-button-hover: #575654;
+    out property <color> dark-button-hover: #353034;
     out property <color> button-hover: dark ? self.dark-button-hover : self.light-button-hover;
-    out property <color> light-button-pressed: #c9c6c2;
-    out property <color> dark-button-pressed: #666461;
+    out property <color> light-button-pressed: #d0cdca;
+    out property <color> dark-button-pressed: #40393e;
     out property <color> button-pressed: dark ? self.dark-button-pressed : self.light-button-pressed;
     out property <color> light-button-disabled: #e7e5e2;
     out property <color> dark-button-disabled: #393837;
@@ -118,7 +138,7 @@ export global Theme {
     out property <color> focus: self.focus-tone();
 
     out property <color> light-input: #ffffff;
-    out property <color> dark-input: #252525;
+    out property <color> dark-input: #191619;
     out property <color> input: dark ? self.dark-input : self.light-input;
     out property <color> light-placeholder: #59565f;
     out property <color> dark-placeholder: #c0bfbc;
@@ -188,13 +208,27 @@ export global Theme {
     out property <color> focus-on-accent: self.colored-focus(self.accent);
     out property <color> focus-on-error: self.colored-focus(self.error);
 
-    out property <length> radius-large: 16px;
-    out property <length> radius-small: 10px;
-    out property <length> radius-card: 14px;
-    out property <length> radius-chip: 999px;
+    out property <length> radius-token: 0px;
+    out property <length> radius-large: self.radius-token;
+    out property <length> radius-small: self.radius-token;
+    out property <length> radius-card: self.radius-token;
+    out property <length> radius-chip: self.radius-token;
+    out property <length> border-width: 1px;
     out property <length> space-1: 4px;
     out property <length> space-2: 8px;
     out property <length> space-3: 12px;
-    out property <length> space-4: 18px;
-    out property <length> space-5: 24px;
+    out property <length> space-4: 16px;
+    out property <length> text-xs: 12px;
+    out property <length> text-sm: 14px;
+    out property <length> text-md: 16px;
+    out property <length> text-lg: 20px;
+    out property <length> text-xl: 24px;
+    out property <float> text-075: 0.75;
+    out property <float> text-082: 0.82;
+    out property <float> text-085: 0.85;
+    out property <float> text-115: 1.15;
+    out property <float> text-125: 1.25;
+    out property <float> text-150: 1.5;
+    out property <float> text-175: 1.75;
+    out property <float> text-250: 2.5;
 }

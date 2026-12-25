@@ -48,10 +48,10 @@ export component Sidebar inherits VerticalBox {
     callback quit-requested();
     width: root.collapsed ? 64px : 220px;
     padding: 10px;
-    spacing: 8px;
+    spacing: Theme.space-2;
     Rectangle {
         height: 72px;
-        border-radius: Theme.radius-small;
+        border-radius: Theme.radius-token;
         background: transparent;
         Icon { name: "cervus"; size: 40px; x: (parent.width - self.width) / 2; y: 16px; icon-color: Theme.accent; }
     }
@@ -64,33 +64,37 @@ export component Sidebar inherits VerticalBox {
             else { reject }
         }
         Rectangle {
-        width: parent.width; height: parent.height; border-radius: Theme.radius-small; clip: true;
-        background: root.section == i || row.has-focus ? Theme.accent-soft : transparent;
-        Rectangle { x: 0px; width: 3px; height: parent.height; background: Theme.accent; visible: root.section == i || row.has-focus; }
-        TouchArea { clicked => { row.focus(); root.section = i; root.section-changed(i); } }
-        Icon { name: ["all-games", "star", "recent", "most-played"][i]; size: 20px; x: 10px; y: 11px; icon-color: root.section == i ? Theme.accent : Theme.text; }
+        x: 2px; width: max(0px, parent.width - 4px); height: parent.height; border-radius: Theme.radius-token; clip: true;
+        border-width: Theme.border-width;
+        border-color: root.section == i || row.has-focus ? Theme.accent-outline : Theme.accent.with-alpha(0.14);
+        background: root.section == i || row.has-focus ? Theme.accent.with-alpha(1.0).mix(Theme.surface, 0.18) : row-pointer.has-hover ? Theme.surface-raised : Theme.surface;
+        Rectangle { x: 0px; width: 3px; height: parent.height; background: Theme.accent-indicator(Theme.accent, parent.background); visible: root.section == i || row.has-focus; }
+        row-pointer := TouchArea { clicked => { row.focus(); root.section = i; root.section-changed(i); } }
+        Icon { name: ["all-games", "star", "recent", "most-played"][i]; size: 20px; x: 10px; y: 11px; icon-color: root.section == i ? Theme.accent-indicator(Theme.accent, parent.background) : Theme.text; }
         if !root.collapsed: Text { x: 40px; y: 0px; width: max(0px, parent.width - 48px); height: parent.height; text: label; color: root.section == i ? Theme.text : Theme.secondary; vertical-alignment: center; overflow: elide; }
         Tooltip { text: @markdown("\{label}"); }
         }
     }
     if !root.collapsed: sidebar-games := ListView {
         vertical-stretch: 1;
-        content-width: max(0px, self.visible-width - 12px);
+        content-width: self.visible-width;
         for game in root.games: game-entry := FocusScope {
             height: 36px;
-            width: max(0px, sidebar-games.visible-width - 12px);
+            width: sidebar-games.visible-width;
             focus-on-click: false;
             accessible-role: button;
             accessible-label: game.name;
             accessible-action-default => { root.game-selected(game.id); }
             Rectangle {
-                width: parent.width; height: parent.height;
-                border-radius: Theme.radius-small; clip: true;
-                background: root.selected-id == game.id || game-entry.has-focus || game-pointer.has-hover ? Theme.accent-soft : transparent;
-                Rectangle { x: 0px; y: 0px; width: 3px; height: parent.height; background: Theme.accent; visible: root.selected-id == game.id || game-entry.has-focus; }
+                x: 2px; width: max(0px, parent.width - 4px); height: parent.height;
+                border-radius: 8px; clip: true;
+                border-width: Theme.border-width;
+                border-color: root.selected-id == game.id || game-entry.has-focus ? Theme.accent-outline : Theme.accent.with-alpha(0.14);
+                background: root.selected-id == game.id || game-entry.has-focus ? Theme.accent.with-alpha(1.0).mix(Theme.surface, 0.18) : game-pointer.has-hover ? Theme.surface-raised : Theme.surface;
+                Rectangle { x: 0px; y: 0px; width: 3px; height: parent.height; background: Theme.accent-indicator(Theme.accent, parent.background); visible: root.selected-id == game.id || game-entry.has-focus; }
                 Rectangle {
                     x: 9px; y: 4px; width: 28px; height: 28px;
-                    border-radius: 4px; background: Theme.surface; clip: true;
+                    border-radius: Theme.radius-token + 2px; background: Theme.surface; clip: true;
                     if game.cover.width > 0 && game.cover.height > 0: Image { width: parent.width; height: parent.height; source: game.cover; image-fit: cover; }
                     if game.cover.width == 0 || game.cover.height == 0: Text { width: parent.width; height: parent.height; text: game.initial; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
                 }

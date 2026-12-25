@@ -1,4 +1,6 @@
 pub mod artwork;
+#[cfg(target_os = "linux")]
+mod artwork_linux;
 pub mod artwork_transport;
 pub mod artwork_winhttp_async;
 pub mod errors;

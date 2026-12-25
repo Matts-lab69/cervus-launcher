@@ -4,9 +4,25 @@ use crate::domain::game::Game;
 use crate::infra::steam::SteamGame;
 use crate::ui::dialogs::DialogPurpose;
 use crate::ui::game_form::GameForm;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::mpsc};
 
 pub enum ControllerCommand {
+    EditGameField {
+        request_id: String,
+        id: String,
+        field: crate::application::inline_edit::GameField,
+        value: crate::application::inline_edit::GameFieldValue,
+    },
+    InlineNameCompleted {
+        request_id: String,
+        id: String,
+        result: Result<(), String>,
+    },
+    InlineGameFieldCompleted {
+        request_id: String,
+        id: String,
+        result: Result<(), String>,
+    },
     RetryLoad,
     RetrySave,
     Select(Option<String>),
@@ -15,6 +31,7 @@ pub enum ControllerCommand {
     Edit(Game),
     Remove(String),
     ToggleFavorite(String),
+    ResetStatistics(String),
     UpdateConfig(AppConfig),
     UpdateSearchStore(i32),
     SetTutorialCompleted(bool),
@@ -59,55 +76,7 @@ pub enum ControllerCommand {
         String,
         Result<Box<dyn crate::application::ports::RunningProcess>, String>,
     ),
-    OptiBep {
-        id: String,
-        action: String,
-        variant: i32,
-    },
-    OptiBepCompleted {
-        id: String,
-        action: String,
-        result: Result<(), String>,
-    },
-    OptiBepDetectionCompleted {
-        id: String,
-        generation: u64,
-        suggestion: String,
-        installed: bool,
-        detected_variant: Option<i32>,
-        protected: bool,
-        unity_detected: Option<bool>,
-    },
-    OptiBepVariantSelected {
-        id: String,
-        variant: i32,
-    },
-    UnrealOptimizer {
-        id: String,
-        action: String,
-        profile: i32,
-        read_only: bool,
-        confirmed_anticheat: bool,
-    },
-    UnrealConfigPicked {
-        id: String,
-        action: String,
-        profile: i32,
-        read_only: bool,
-        confirmed_anticheat: bool,
-        path: PathBuf,
-    },
-    UnrealOptimizerCompleted {
-        id: String,
-        status: String,
-        success: bool,
-    },
-    UnrealDetectionCompleted {
-        id: String,
-        anticheat: bool,
-        status: String,
-        unreal_detected: Option<bool>,
-    },
+    OptimizerMutation(String),
     Stop(String),
     OpenFolder(Option<String>),
     OpenSearch(String),
@@ -115,7 +84,13 @@ pub enum ControllerCommand {
         id: String,
         remove: bool,
     },
+    ShortcutLocationAction {
+        id: String,
+        location: crate::infra::shortcuts::ShortcutLocation,
+        create: bool,
+    },
     Geometry(u32, u32),
+    InlineCloseBarrier(mpsc::Sender<()>),
     PrepareClose,
     Tick,
     ArtworkReady(

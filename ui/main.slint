@@ -31,7 +31,7 @@ export component MainWindow inherits Window {
     title: Texts.app-title;
     preferred-width: 1000px;
     preferred-height: 650px;
-    min-width: 800px;
+    min-width: 640px;
     min-height: 500px;
     background: Theme.background;
     forward-focus: window-focus;
@@ -44,17 +44,36 @@ export component MainWindow inherits Window {
     in property <string> detail-size: "";
     in property <string> detail-install-path: "";
     in property <string> detail-install-id: "";
-    in property <bool> optibep-enabled: false;
-    in property <bool> optibep-can-install: false;
-    in property <bool> optibep-installed: false;
-    in property <bool> optibep-busy: false;
-    in property <string> optibep-suggestion: "";
-    in-out property <int> optibep-variant: 0;
-    in property <string> unreal-status: "Experimental · sin modificar";
-    in property <bool> unreal-busy: false;
-    in property <bool> unreal-anticheat-active: false;
-    in property <bool> show-optibep: true;
-    in property <bool> show-unreal: true;
+    in property <string> detail-arguments: "";
+    in property <string> detail-working-directory: "";
+    in property <string> detail-environment: "";
+    in property <int> detail-process-priority-index: 0;
+    in property <bool> detail-process-priority-enabled: false;
+    in property <string> detail-cover-path: "";
+    in property <string> detail-icon-path: "";
+    in property <image> detail-icon-preview;
+    in property <string> detail-executable-path: "";
+    in property <string> detail-notes: "";
+    in property <bool> detail-open-steam-before-launch: false;
+    in property <bool> desktop-shortcut: false;
+    in property <bool> start-menu-shortcut: false;
+    in property <bool> shortcuts-known: false;
+    in property <bool> is-windows: false;
+    in property <bool> logs-available: false;
+    in property <bool> logs-platform-actions-available: false;
+    in-out property <bool> inline-field-pending: false;
+    in-out property <string> inline-field-error: "";
+    in-out property <string> inline-arguments-error: "";
+    in-out property <string> inline-working-directory-error: "";
+    in-out property <string> inline-cover-error: "";
+    in-out property <string> inline-icon-error: "";
+    in-out property <string> inline-environment-error: "";
+    in-out property <string> inline-priority-error: "";
+    in-out property <string> inline-executable-error: "";
+    in-out property <string> inline-install-directory-error: "";
+    in-out property <string> inline-notes-error: "";
+    in-out property <string> inline-steam-error: "";
+    in property <string> optimization-reason: "Compatibilidad no verificada: Cervus no modifica archivos del juego.";
     in property <int> search-store-index: 0;
     in property <int> total-games;
     in property <bool> loading;
@@ -67,7 +86,13 @@ export component MainWindow inherits Window {
     in property <string> status;
     in property <bool> status-error;
     in property <bool> save-pending;
+    in-out property <bool> inline-name-pending: false;
+    in-out property <string> inline-name-error: "";
+    in-out property <bool> inline-save-closing: false;
     in property <string> form-error;
+    in property <string> form-executable-error;
+    in property <string> form-working-directory-error;
+    in property <string> form-arguments-error;
     in property <bool> form-valid;
     in property <string> import-summary;
     in property <string> data-path;
@@ -119,6 +144,35 @@ export component MainWindow inherits Window {
     in-out property <bool> sidebar-collapsed: false;
     in-out property <bool> tutorial-visible: false;
     in-out property <int> tutorial-step: 0;
+    property <bool> tutorial-settings-was-open: false;
+    property <bool> tutorial-opened-game-settings: false;
+    property <string> tutorial-settings-owner: "";
+    changed selected-id => {
+        if root.tutorial-visible && root.tutorial-step == 3 {
+            root.tutorial-settings-was-open = !root.tutorial-opened-game-settings && root.game-settings-open;
+            root.tutorial-settings-owner = root.selected-id;
+            root.game-settings-open = root.selected-id != "";
+        }
+    }
+    changed tutorial-step => {
+        if root.tutorial-visible && root.tutorial-step == 3 && root.detail-visible {
+            root.tutorial-settings-was-open = root.game-settings-open;
+            root.tutorial-opened-game-settings = !root.game-settings-open;
+            root.tutorial-settings-owner = root.selected-id;
+            root.game-settings-open = true;
+        } else if root.tutorial-settings-owner != "" || root.tutorial-opened-game-settings {
+            root.game-settings-open = root.tutorial-settings-was-open && root.selected-id != "";
+            root.tutorial-opened-game-settings = false;
+            root.tutorial-settings-owner = "";
+        }
+    }
+    changed tutorial-visible => {
+        if !root.tutorial-visible && root.tutorial-step == 3 {
+            root.game-settings-open = root.tutorial-settings-was-open && root.selected-id != "";
+            root.tutorial-opened-game-settings = false;
+            root.tutorial-settings-owner = "";
+        }
+    }
     callback tutorial-completed();
     callback action(string, string);
     callback logs-action(string, int);
@@ -126,7 +180,9 @@ export component MainWindow inherits Window {
     out property <bool> detail-visible: root.selected-id != "";
     in-out property <bool> game-settings-open: false;
     in-out property <int> game-settings-category: 0;
-    out property <length> detail-panel-width: root.detail-visible ? (root.game-settings-open ? min(620px, max(280px, root.width - (root.sidebar-collapsed ? 64px : 220px) - 180px)) : 280px) : 0px;
+    property <bool> compact-layout: root.width < 900px;
+    property <length> effective-sidebar-width: root.compact-layout ? 128px : 220px;
+    out property <length> detail-panel-width: root.detail-visible ? (root.compact-layout ? 300px : min(360px, max(0px, root.width - root.effective-sidebar-width - 300px))) : 0px;
     callback form-changed(FormData);
     callback submit-form();
     callback candidate-selected(string);
@@ -134,6 +190,12 @@ export component MainWindow inherits Window {
     callback confirm-import();
     callback preferences-changed(int, int, bool, int);
     callback search-store-changed(int);
+    callback inline-name-edited(string, string);
+    callback inline-name-retry(string, string);
+    callback inline-name-saved(string, string, bool, string);
+    callback inline-game-field-edited(string, int, string);
+    callback inline-game-field-saved(string, string, bool, string);
+    callback inline-game-field-retry(string, int);
     callback visual-preferences-changed(string, bool, bool, int);
     callback visible-range-changed(int, int);
     callback artwork-search-requested(string);
@@ -149,13 +211,22 @@ export component MainWindow inherits Window {
     changed theme-mode => { Theme.mode = root.theme-mode; }
     changed resolved-accent => { Theme.resolved-accent = root.resolved-accent; }
     changed reduced-effects => { Theme.reduced-effects = root.reduced-effects; }
-    init => { Theme.mode = root.theme-mode; Theme.resolved-accent = root.resolved-accent; Theme.reduced-effects = root.reduced-effects; }
+    changed width => { Theme.window-width = root.width; }
+    changed height => { Theme.window-height = root.height; }
+    init => { Theme.mode = root.theme-mode; Theme.resolved-accent = root.resolved-accent; Theme.reduced-effects = root.reduced-effects; Theme.window-width = root.width; Theme.window-height = root.height; }
     changed dialog => {
         root.form-interacted = false;
         if root.modal-open {
             modal-popup.show();
+            if root.dialog == "add" || root.dialog == "edit" {
+                root.form-focus-request += 1;
+            }
         } else {
             modal-popup.close();
+            if Theme.floating-label-owner == "modal-dismiss" {
+                Theme.floating-label-text = "";
+                Theme.floating-label-owner = "";
+            }
             root.focus-search-request += 1;
         }
     }
@@ -187,7 +258,7 @@ export component MainWindow inherits Window {
             if root.load-error != "": Rectangle {
                 x: 0px; y: 64px; width: parent.width; clip: true;
                 height: 44px; background: Theme.error; HorizontalBox {
-                    padding: 0px; padding-top: 2px; padding-bottom: 2px; padding-left: 8px; padding-right: 8px; spacing: 8px;
+                    padding: 0px; padding-top: 2px; padding-bottom: 2px; padding-left: Theme.space-2; padding-right: Theme.space-2; spacing: Theme.space-2;
                     Text { width: max(0px, parent.width - 220px); min-height: 0px; max-height: parent.height; horizontal-stretch: 1; text: root.load-error; color: Theme.on-error; vertical-alignment: center; overflow: elide; }
                     StyledButton { text: Texts.retry; on-error: true; clicked => { root.action("retry-load", ""); } }
                     StyledButton { text: Texts.open-data; on-error: true; clicked => { root.action("open-data-folder", ""); } }
@@ -196,38 +267,38 @@ export component MainWindow inherits Window {
             main-content := Rectangle {
                 x: 0px; y: root.load-error == "" ? 70px : 114px;
                 width: parent.width; height: parent.height - self.y;
-                border-width: 1px; border-color: Theme.accent-outline;
-                Rectangle {
-                    x: 0px; y: 0px;
-                    width: sidebar.width; height: parent.height;
-                    background: Theme.surface-glass;
-                }
-                Rectangle { x: sidebar.width; y: 0px; width: 1px; height: parent.height; background: Theme.accent-outline; }
+                border-width: 0px;
+                    HorizontalBox {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        padding: Theme.space-2; spacing: Theme.space-2;
+                sidebar-frame := Rectangle {
+                    width: root.sidebar-collapsed ? 64px : 220px;
+                    height: parent.height;
+                    border-width: Theme.border-width; border-color: Theme.accent-outline;
                 sidebar := Sidebar {
-                    x: 0px; y: 0px; height: parent.height;
+                    width: parent.width;
+                    height: parent.height;
                     section <=> root.section;
                     collapsed: root.sidebar-collapsed;
-                    banner: root.sidebar-banner;
-                    banner-name: root.detail.name;
-                    tint: root.detail.tint;
                     counts: root.navigation-counts;
                     games: root.games;
                     selected-id: root.selected-id;
-                    game-selected(id) => { if root.selected-id != id { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
-                    section-changed(index) => { root.preferences-changed(index, root.sort-index, root.list-view, root.theme-mode); }
-                    folder-import => { root.action("import-folder", ""); }
-                    steam-import => { root.action("import-steam", ""); }
-                    about => { root.action("about", ""); root.dialog = "about"; }
+                    game-selected(id) => { if root.selected-id != id && !(root.tutorial-visible && root.tutorial-step == 3) { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
+                    section-changed(index) => { root.section = index; root.preferences-changed(index, root.sort-index, root.list-view, root.theme-mode); }
                     settings => { root.action("settings", ""); root.dialog = "settings"; }
+                    about => { root.action("about", ""); root.dialog = "about"; }
                     quit-requested => { root.action("quit", ""); }
                 }
+                }
                 Rectangle {
-                    x: sidebar.width; y: 0px;
-                    width: max(0px, parent.width - sidebar.width - root.detail-panel-width);
+                    width: max(0px, parent.width - 16px - sidebar-frame.width - root.detail-panel-width - (root.detail-visible ? 8px : 0px));
                     height: parent.height;
+                     background: Theme.background;
+                     border-width: Theme.border-width; border-color: Theme.accent-outline;
+                    border-radius: Theme.radius-small;
                 VerticalBox {
                     width: parent.width; height: parent.height;
-                    padding: 16px; spacing: 12px;
+                    padding: Theme.space-3; spacing: 10px;
                     if root.loading: Spinner { vertical-stretch: 1; }
                     if !root.loading && root.games.length == 0: EmptyState {
                         empty-library: root.total-games == 0;
@@ -240,13 +311,13 @@ export component MainWindow inherits Window {
                         content-width: max(0px, self.visible-width - 12px);
                         GameGrid {
                             x: 0px; y: 0px;
-                            width: max(0px, library-scroll.visible-width - 12px); games: root.games; list-view: root.list-view; selected-id: root.selected-id;
-                            card-size: root.card-size;
+                             width: max(0px, library-scroll.visible-width - 12px); games: root.games; list-view: false; selected-id: root.selected-id;
+                             card-size: root.card-size;
                             favorite-requested(id) => { root.action("favorite", id); }
                             viewport-y: library-scroll.content-y;
                             viewport-height: library-scroll.visible-height;
                             visible-range(first, last) => { root.visible-range-changed(first, last); }
-                            select(id) => { if root.selected-id != id { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
+                             select(id) => { if root.selected-id != id && !(root.tutorial-visible && root.tutorial-step == 3) { root.game-settings-open = false; } root.selected-id = id; root.action("select", id); }
                             activate(id, running) => { root.action(running ? "stop" : "play", id); }
                         }
                     }
@@ -260,43 +331,91 @@ export component MainWindow inherits Window {
                     }
                 }
                 }
-                    if root.detail-visible: Rectangle {
-                    x: parent.width - root.detail-panel-width;
-                    y: 0px; height: parent.height;
+                    if root.detail-visible: detail-panel := Rectangle {
+                    height: parent.height;
                     width: root.detail-panel-width;
+                    animate width { duration: root.reduced-effects ? 0ms : 180ms; }
                     background: Theme.surface-glass;
-                    Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.accent-outline; }
+                    border-width: Theme.border-width; border-color: Theme.accent-outline;
+                    border-radius: Theme.radius-small;
+                    detail-layout := VerticalBox {
+                    width: parent.width; height: parent.height; min-width: 0px; padding: Theme.space-3; spacing: Theme.space-2;
+                    HorizontalBox {
+                        height: 48px; min-width: 0px; padding: 0px; spacing: 6px;
+                        if root.game-settings-open: IconButton { icon-name: "back"; accessible-name: "Volver al detalle"; clicked => { root.game-settings-open = false; } }
+                         Rectangle { y: (parent.height - self.height) / 2; width: 32px; height: 32px; border-radius: Theme.radius-small; background: Theme.surface-raised; clip: true;
+                            if root.detail-icon-preview.width > 0 && root.detail-icon-preview.height > 0: Image { width: parent.width; height: parent.height; source: root.detail-icon-preview; image-fit: contain; }
+                            if root.detail-icon-preview.width == 0 || root.detail-icon-preview.height == 0: Text { text: root.detail.initial; color: Theme.text; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Text { text: root.detail.name; color: Theme.text; font-size: 1rem * Theme.text-125; font-weight: 700; min-width: 0px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                        IconButton { icon-name: root.detail.favorite ? "star-filled" : "star"; accessible-name: root.detail.favorite ? "Quitar de favoritos" : "Añadir a favoritos"; clicked => { root.action("favorite", root.selected-id); } }
+                         IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.game-settings-open = false; root.selected-id = ""; root.action("select", ""); } }
+                    }
+                    Rectangle { height: 1px; background: Theme.accent-outline; }
                     detail-scroll := ScrollView {
+                    vertical-stretch: 1;
                     content-width: max(0px, self.visible-width - 12px);
-                     GameDetail {
+                    content-height: root.game-settings-open ? self.visible-height : max(self.visible-height, detail-content.preferred-height);
+                     detail-content := GameDetail {
+                         x: 6px;
                          width: max(0px, detail-scroll.visible-width - 12px);
+                         height: detail-scroll.content-height;
+                          game-id: root.selected-id;
+                          desktop-shortcut: root.desktop-shortcut;
+                          start-menu-shortcut: root.start-menu-shortcut;
+                           shortcuts-known: root.shortcuts-known;
+                           is-windows: root.is-windows;
+                          show-header: false;
                          settings-open <=> root.game-settings-open;
+                         tutorial-highlight: root.tutorial-visible && root.tutorial-step == 3;
                          selected-category <=> root.game-settings-category;
                         name: root.detail.name; initial: root.detail.initial; cover: root.detail.cover;
                         tint: root.detail.tint; source: root.detail.source; playtime: root.detail.playtime;
                         last-played: root.detail.last-played; error: root.detail.error;
                          size: root.detail-size;
-                         optibep-enabled: root.optibep-enabled;
-                         optibep-can-install: root.optibep-can-install;
-                         optibep-installed: root.optibep-installed;
-                         optibep-busy: root.optibep-busy;
-                         optibep-suggestion: root.optibep-suggestion;
-                          optibep-variant <=> root.optibep-variant;
-                          unreal-status: root.unreal-status;
-                          unreal-busy: root.unreal-busy;
-                          unreal-anticheat-active: root.unreal-anticheat-active;
-                          show-optibep: root.show-optibep;
-                          show-unreal: root.show-unreal;
-                          unreal-action(command, profile, read_only, confirmed) => { root.action("unreal-" + command + ":" + profile + ":" + (read_only ? "true" : "false") + ":" + (confirmed ? "true" : "false"), root.selected-id); }
-                         optibep-action(command, variant) => { root.action("optibep-" + command + ":" + variant, root.selected-id); }
-                         optibep-variant-changed(variant) => { root.action("optibep-variant:" + variant, root.selected-id); }
+                         optimization-reason: root.optimization-reason;
                         search-store-index: root.search-store-index;
                         search-store-changed(index) => { root.search-store-changed(index); }
                          missing: root.detail.missing; running: root.detail.running; favorite: root.detail.favorite;
+                         save-pending: root.save-pending; save-error: root.status-error;
+                         inline-save-pending: root.inline-name-pending;
+                         inline-save-error: root.inline-name-error;
+                         inline-save-closing: root.inline-save-closing;
+                          arguments: root.detail-arguments;
+                          executable-path: root.detail-executable-path;
+                          install-path: root.detail-install-path;
+                          notes: root.detail-notes;
+                          open-steam-before-launch: root.detail-open-steam-before-launch;
+                          working-directory: root.detail-working-directory;
+                          environment: root.detail-environment;
+                          process-priority-index: root.detail-process-priority-index;
+                          process-priority-enabled: root.detail-process-priority-enabled;
+                         cover-path: root.detail-cover-path;
+                          icon-path: root.detail-icon-path;
+                          icon-preview: root.detail-icon-preview;
+                         inline-field-pending: root.inline-field-pending;
+                         inline-field-error: root.inline-field-error;
+                         inline-arguments-error: root.inline-arguments-error;
+                         inline-working-directory-error: root.inline-working-directory-error;
+                         inline-cover-error: root.inline-cover-error;
+                          inline-icon-error: root.inline-icon-error;
+                          inline-environment-error: root.inline-environment-error;
+                          inline-priority-error: root.inline-priority-error;
+                          inline-executable-error: root.inline-executable-error;
+                          inline-install-directory-error: root.inline-install-directory-error;
+                          inline-notes-error: root.inline-notes-error;
+                          inline-steam-error: root.inline-steam-error;
                          close-requested => { root.game-settings-open = false; root.selected-id = ""; root.action("select", ""); }
-                        action(command) => { root.action(command, root.selected-id); }
+                          action(command) => { if command == "logs" { root.logs-action("view", root.log-filter); root.logs-open = true; } else { root.action(command, root.selected-id); } }
+                         name-edited(id, value) => { root.inline-name-edited(id, value); }
+                         name-retry(id, value) => { root.inline-name-retry(id, value); }
+                         game-field-edited(id, field, value) => { root.inline-game-field-edited(id, field, value); }
+                          game-field-retry(id, field) => { root.inline-game-field-retry(id, field); }
+                          shortcut-changed(location, enabled) => { root.action("shortcut-" + location + (enabled ? "-on" : "-off"), root.selected-id); }
                     }
                     }
+                    }
+                }
                 }
             }
     }
@@ -307,7 +426,7 @@ export component MainWindow inherits Window {
         background: Theme.surface; border-width: 1px; border-color: Theme.error;
         border-radius: Theme.radius-small;
         HorizontalBox {
-            padding: 8px; spacing: 8px;
+            padding: Theme.space-2; spacing: Theme.space-2;
             Text { text: Texts.previous-crash; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
             StyledButton { text: Texts.view-crash-report; clicked => { root.logs-action("crash", 0); } }
             IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.logs-action("dismiss-crash", 0); } }
@@ -315,26 +434,28 @@ export component MainWindow inherits Window {
     }
 
     if root.tutorial-visible: tutorial-card := Rectangle {
-        x: root.tutorial-step == 1 || root.tutorial-step == 3
+        x: root.tutorial-step == 1 || (root.tutorial-step == 3 && !root.detail-visible)
             ? min(parent.width - self.width - 16px, main-content.x + sidebar.width + 16px)
             : root.tutorial-step == 2 && root.detail-visible
                 ? max(16px, main-content.x + main-content.width - root.detail-panel-width - self.width - 16px)
                 : max(16px, (parent.width - self.width) / 2);
         y: max(header-bar.height + 12px, (parent.height - self.height) / 2);
-        width: min(440px, parent.width - 32px);
+        width: (root.tutorial-step == 2 || root.tutorial-step == 3) && root.detail-visible
+            ? min(440px, max(0px, main-content.x + main-content.width - root.detail-panel-width - 32px))
+            : min(440px, parent.width - 32px);
         height: min(230px, parent.height - header-bar.height - 24px);
         background: Theme.surface-raised;
         border-width: 2px; border-color: Theme.accent;
         border-radius: Theme.radius-small;
         VerticalBox {
-            padding: 20px; spacing: 12px;
-            Text { text: "Primeros pasos · " + (root.tutorial-step + 1) + "/5"; color: Theme.text; font-size: 1.25rem; font-weight: 700; }
+            padding: 20px; spacing: Theme.space-3;
+            Text { text: "Primeros pasos · " + (root.tutorial-step + 1) + "/5"; color: Theme.text; font-size: 1rem * Theme.text-125; font-weight: 700; }
             Text {
                 color: Theme.text; wrap: word-wrap; vertical-stretch: 1;
-                text: root.tutorial-step == 0 ? "Añadir: usa + Añadir para registrar un juego o importar una carpeta." : root.tutorial-step == 1 ? "Secciones: usa la barra lateral para filtrar Todos, Favoritos, Recientes y Más jugados." : root.tutorial-step == 2 ? (root.detail-visible ? "Detalle: aquí ves los datos y acciones del juego seleccionado." : "Detalle: selecciona un juego en la biblioteca para abrir sus datos y acciones.") : root.tutorial-step == 3 ? "Ajustes: cambia apariencia y opciones; puedes repetir este tutorial desde aquí." : "¡Listo! Pulsa Terminar para guardar que completaste el tutorial.";
+                text: root.tutorial-step == 0 ? "Añadir: usa + Añadir para registrar un juego o importar una carpeta." : root.tutorial-step == 1 ? "Secciones: usa la barra lateral para filtrar Todos, Favoritos, Recientes y Más jugados." : root.tutorial-step == 2 ? (root.detail-visible ? "Detalle: revisa el juego y abre Ajustes para ver sus opciones por sección." : "Detalle: selecciona un juego para ver sus datos y abrir Ajustes.") : root.tutorial-step == 3 ? (root.detail-visible ? "Ajustes del juego: abre Ajustes en el panel de detalle. La barra de iconos permite cambiar entre Vista, Lanzamiento, Optimización, Estadísticas y Archivos." : "Ajustes: cambia apariencia y opciones; puedes repetir este tutorial desde aquí.") : "¡Listo! Pulsa Terminar para guardar que completaste el tutorial.";
             }
             HorizontalBox {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 Rectangle { horizontal-stretch: 1; }
                 if root.tutorial-step > 0: previous-tutorial-step := StyledButton { text: "Anterior"; clicked => { root.tutorial-step -= 1; } }
                 skip-tutorial := StyledButton { text: "Saltar"; clicked => { root.tutorial-visible = false; root.tutorial-completed(); } }
@@ -371,7 +492,7 @@ export component MainWindow inherits Window {
     }
     if root.tutorial-visible && root.tutorial-step == 2 && root.detail-visible: detail-tutorial-highlight := Rectangle {
         x: main-content.x + main-content.width - root.detail-panel-width;
-        y: main-content.y;
+        y: main-content.y + 8px;
         width: root.detail-panel-width;
         height: main-content.height;
         background: transparent;
@@ -379,9 +500,9 @@ export component MainWindow inherits Window {
         border-radius: Theme.radius-small;
         accessible-role: none;
     }
-    if root.tutorial-visible && root.tutorial-step == 3: settings-tutorial-highlight := Rectangle {
-        x: main-content.x + sidebar.x + sidebar.settings-target-x;
-        y: main-content.y + sidebar.y + sidebar.settings-target-y;
+    if root.tutorial-visible && root.tutorial-step == 3 && !root.detail-visible: global-settings-tutorial-highlight := Rectangle {
+        x: main-content.x + sidebar-frame.x + sidebar.x + sidebar.settings-target-x;
+        y: main-content.y + sidebar-frame.y + sidebar.y + sidebar.settings-target-y;
         width: sidebar.settings-target-width;
         height: sidebar.settings-target-height;
         background: transparent;
@@ -396,19 +517,14 @@ export component MainWindow inherits Window {
         close-policy: no-auto-close;
         FocusScope {
             focus-on-click: false;
+            property <bool> dialog-open: root.modal-open;
+            changed dialog-open => { if self.dialog-open { if root.dialog == "add" || root.dialog == "edit" { self.focus(); } else { dismiss-button.focus(); } } }
             width: parent.width; height: parent.height;
-            init => {
-                if root.dialog == "add" || root.dialog == "edit" {
-                    root.form-focus-request += 1;
-                } else {
-                    dismiss-button.focus();
-                }
-            }
             capture-key-pressed(event) => {
-                if event.text == Key.Escape {
+                 if self.dialog-open && event.text == Key.Escape {
                     root.action(root.dialog == "artwork" ? "cancel-artwork" : "cancel", ""); root.dialog = ""; accept
                 } else { reject }
-            }
+             }
     modal-shell := ModalShell {
         active: root.dialog != "";
         host-width: parent.width; host-height: parent.height;
@@ -417,12 +533,16 @@ export component MainWindow inherits Window {
         @children
             VerticalBox {
                 width: modal-shell.content-width; height: modal-shell.content-height;
-                padding: 24px; spacing: 12px;
-                HorizontalBox { height: 48px; Text { text: root.dialog == "artwork" ? "Buscar portada" : root.dialog == "add" ? Texts.add-game : root.dialog == "edit" ? Texts.edit : root.dialog == "remove" ? Texts.remove-title : root.dialog == "settings" ? Texts.settings : root.dialog == "about" ? Texts.about-launcher : Texts.import-games; color: Theme.text; font-size: 1.75rem; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; } dismiss-button := IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.action(root.dialog == "artwork" ? "cancel-artwork" : "cancel", ""); root.dialog = ""; } } }
+                padding: 24px; spacing: Theme.space-3;
+                HorizontalBox { height: 48px; Text { text: root.dialog == "artwork" ? "Buscar portada" : root.dialog == "add" ? Texts.add-game : root.dialog == "edit" ? Texts.edit : root.dialog == "remove" ? Texts.remove-title : root.dialog == "settings" ? Texts.settings : root.dialog == "about" ? Texts.about-launcher : Texts.import-games; color: Theme.text; font-size: 1rem * Theme.text-175; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; } dismiss-button := IconButton { icon-name: "close"; accessible-name: Texts.dismiss; tooltip-owner: "modal-dismiss"; enabled: root.modal-open; clicked => { root.action(root.dialog == "artwork" ? "cancel-artwork" : "cancel", ""); root.dialog = ""; } } }
                 Rectangle { height: 1px; background: Theme.accent-outline; }
                 if root.dialog == "add" || root.dialog == "edit": GameFormDialog {
                     vertical-stretch: 1;
-                    form-data <=> root.form-data;
+                     form-data <=> root.form-data;
+                     validation-visible: root.form-interacted && !root.busy;
+                     executable-error: root.form-executable-error;
+                     working-directory-error: root.form-working-directory-error;
+                     arguments-error: root.form-arguments-error;
                     candidates: root.candidates;
                     cover-preview: root.form-cover-preview;
                     icon-preview: root.form-icon-preview;
@@ -474,6 +594,8 @@ export component MainWindow inherits Window {
                     sgdb-key-saved: root.sgdb-key-saved;
                     sgdb-key-action(command, value) => { root.sgdb-key-action(command, value); }
                     log-level: root.log-level;
+                    logs-available: root.logs-available;
+                    logs-platform-actions-available: root.logs-platform-actions-available;
                     log-level-changed(index) => { root.logs-action("level", index); }
                     logs-action(command) => { root.logs-action(command, root.log-filter); }
                     theme-changed => { root.preferences-changed(root.section, root.sort-index, root.list-view, root.theme-mode); }
@@ -481,9 +603,9 @@ export component MainWindow inherits Window {
                     open-data => { root.action("open-data-folder", ""); }
                     tutorial-requested => { root.tutorial-step = 0; root.tutorial-visible = true; root.dialog = ""; }
                 }
-                if root.dialog == "about": VerticalBox { vertical-stretch: 1; alignment: center; spacing: 12px;
+                if root.dialog == "about": VerticalBox { vertical-stretch: 1; alignment: center; spacing: Theme.space-3;
                     HorizontalBox { alignment: center; Icon { name: "cervus"; size: 56px; icon-color: Theme.accent; } }
-                    Text { text: Texts.about-copy; color: Theme.text; font-size: 1.25rem; horizontal-alignment: center; }
+                    Text { text: Texts.about-copy; color: Theme.text; font-size: 1rem * Theme.text-125; horizontal-alignment: center; }
                     Text { text: Texts.about-description; color: Theme.secondary; horizontal-alignment: center; wrap: word-wrap; }
                     Text { text: Texts.about-version-prefix + root.app-version; color: Theme.secondary; horizontal-alignment: center; }
                     Text { text: "Build: " + root.build-stamp; color: Theme.secondary; horizontal-alignment: center; }
@@ -504,7 +626,7 @@ export component MainWindow inherits Window {
                 }
                 HorizontalBox {
                     visible: root.dialog == "add" || root.dialog == "edit" || root.dialog == "remove" || ((root.dialog == "folder-import" || root.dialog == "steam-import") && root.import-state == 2);
-                    height: self.visible ? 42px : 0px; spacing: 8px;
+                    height: self.visible ? 42px : 0px; spacing: Theme.space-2;
                     Rectangle { horizontal-stretch: 1; }
                     if root.dialog == "add" || root.dialog == "edit" || root.dialog == "remove": StyledButton { text: Texts.cancel; clicked => { root.action("cancel", ""); root.dialog = ""; } }
                     if root.dialog == "add" || root.dialog == "edit": StyledButton { text: root.dialog == "edit" ? Texts.save : Texts.add-action; accent: true; enabled: !root.busy; clicked => { root.form-interacted = true; if root.form-valid { root.submit-form(); } } }
@@ -532,10 +654,10 @@ export component MainWindow inherits Window {
                 panel-width: 720px; panel-height: 620px;
                 VerticalBox {
                     width: logs-shell.content-width; height: logs-shell.content-height;
-                    padding: 24px; spacing: 12px;
+                    padding: 24px; spacing: Theme.space-3;
                     HorizontalBox {
                         height: 48px;
-                        Text { text: Texts.logs-section; color: Theme.text; font-size: 1.75rem; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: Texts.logs-section; color: Theme.text; font-size: 1rem * Theme.text-175; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
                         IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.logs-open = false; } }
                     }
                     Rectangle { height: 1px; background: Theme.accent-outline; }
@@ -570,10 +692,18 @@ export component MainWindow inherits Window {
     key-pressed(event) => {
         // Native buttons and cards get first refusal; Enter must never launch
         // a selected game instead of activating the focused header control.
-        if !root.modal-open && event.text == Key.Return && root.selected-id != "" && !event.modifiers.control && !header-bar.search-has-focus {
+        if !root.modal-open && !root.game-settings-open && event.text == Key.Return && root.selected-id != "" && !event.modifiers.control && !header-bar.search-has-focus {
             root.action(root.detail.running ? "stop" : "play", root.selected-id); accept
         } else { reject }
     }
+    }
+    if Theme.floating-label-text != "": floating-label-overlay := Rectangle {
+        x: max(4px, min(Theme.floating-label-x, root.width - min(220px, max(0px, root.width - 8px)) - 4px));
+        y: max(4px, min(Theme.floating-label-y, root.height - 36px));
+        width: min(220px, max(0px, root.width - 8px)); height: min(32px, max(0px, root.height - 8px));
+        border-radius: Theme.radius-small; border-width: 1px; border-color: Theme.accent-outline; background: Theme.surface-raised;
+        accessible-role: groupbox; accessible-label: Theme.floating-label-text;
+        Text { x: 10px; y: 4px; width: max(0px, parent.width - 20px); height: max(0px, parent.height - 8px); text: Theme.floating-label-text; color: Theme.text; font-size: 1rem * Theme.text-082; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
     }
     Rectangle {
         x: root.width - 3px;

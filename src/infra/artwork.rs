@@ -1,7 +1,6 @@
-//! Artwork discovery for Windows games.
+//! Búsqueda de imágenes de juegos de Windows en SteamGridDB.
 //!
-//! Call [`search`] from a worker thread. Artwork is discovered from SteamGridDB and Lutris;
-//! downloads are HTTPS-only and never replace an existing destination.
+//! Ejecute [`search`] en un hilo de trabajo. Las descargas requieren HTTPS y no sobrescriben archivos.
 
 use serde::Deserialize;
 #[cfg(test)]
@@ -10,9 +9,8 @@ use std::env;
 use std::path::Path;
 
 const API_ROOT: &str = "https://www.steamgriddb.com/api/v2";
-const LUTRIS_API_ROOT: &str = "https://lutris.net/api/games?search=";
 const MAX_ARTWORK_BYTES: usize = 16 * 1024 * 1024;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(windows)]
 const CONNECT_TIMEOUT_MS: u32 = 5_000;
@@ -75,18 +73,6 @@ struct Image {
     #[serde(default)]
     humor: bool,
 }
-#[derive(Deserialize)]
-struct LutrisGame {
-    name: String,
-    coverart: Option<String>,
-    banner_url: Option<String>,
-    icon_url: Option<String>,
-}
-#[derive(Deserialize)]
-struct LutrisResponse {
-    results: Vec<LutrisGame>,
-}
-
 type ArtworkRequester<'a> = dyn Fn(
         &str,
         Option<&str>,
@@ -94,9 +80,8 @@ type ArtworkRequester<'a> = dyn Fn(
     ) -> Result<Vec<u8>, ArtworkError>
     + 'a;
 
-/// Searches SGDB when a key is available, then fills missing kinds from Lutris.
-/// API keys are resolved in order: explicit argument, key file, environment,
-/// then the process environment. Keys are never embedded into the executable.
+/// Busca en SteamGridDB usando la clave explícita, el archivo local o el entorno.
+/// Las claves nunca se incorporan al ejecutable.
 pub fn search(game_name: &str, key: Option<&str>) -> Result<Vec<Artwork>, ArtworkError> {
     search_with_key_file(game_name, key, None)
 }
@@ -259,84 +244,22 @@ fn search_using(
     if name.is_empty() {
         return Ok(Vec::new());
     }
-    let key = resolve_key(key, key_file);
-    let (mut found, sgdb_error) = match key {
-        Some(key) => match search_with_using(name, &key, cancellation, requester) {
-            Ok(found) => (found, None),
-            Err(error @ ArtworkError::Cancelled) => return Err(error),
-            Err(error) => (Vec::new(), Some(error)),
-        },
-        None => (Vec::new(), None),
-    };
-    let missing = missing_kinds(&found);
-    if !missing.is_empty() {
-        match lutris_fallback_using(name, &missing, cancellation, requester) {
-            Ok(lutris) => {
-                found.extend(lutris);
-                if found.is_empty() {
-                    if let Some(error) = sgdb_error {
-                        return Err(error);
-                    }
-                }
-            }
-            Err(error @ ArtworkError::Cancelled) => return Err(error),
-            Err(error) if found.is_empty() => return Err(error),
-            Err(_) => {}
-        }
-    }
-    Ok(found)
+    search_resolved_using(
+        name,
+        resolve_key(key, key_file).as_deref(),
+        cancellation,
+        requester,
+    )
 }
 
-fn missing_kinds(found: &[Artwork]) -> Vec<ArtworkKind> {
-    [ArtworkKind::Grid, ArtworkKind::Hero, ArtworkKind::Icon]
-        .into_iter()
-        .filter(|kind| !found.iter().any(|item| item.kind == *kind))
-        .collect()
-}
-
-fn lutris_fallback_using(
+fn search_resolved_using(
     name: &str,
-    missing: &[ArtworkKind],
+    key: Option<&str>,
     cancellation: &crate::infra::artwork_winhttp_async::Cancellation,
     requester: &ArtworkRequester<'_>,
 ) -> Result<Vec<Artwork>, ArtworkError> {
-    let bytes = invoke_request(
-        requester,
-        &format!("{LUTRIS_API_ROOT}{}", encode_component(name)),
-        None,
-        cancellation,
-    )?;
-    let response: LutrisResponse = parse(&bytes)?;
-    let Some(game) = response.results.into_iter().max_by(|a, b| {
-        exact_name(&a.name, name)
-            .cmp(&exact_name(&b.name, name))
-            .then_with(|| b.name.len().cmp(&a.name.len()))
-    }) else {
-        return Ok(Vec::new());
-    };
-    Ok(missing
-        .iter()
-        .filter_map(|kind| {
-            let url = match kind {
-                ArtworkKind::Grid => game.coverart.as_deref(),
-                ArtworkKind::Hero => game.banner_url.as_deref(),
-                ArtworkKind::Icon => game.icon_url.as_deref(),
-            }?;
-            is_lutris_art_url(url).then(|| Artwork {
-                kind: *kind,
-                url: url.to_owned(),
-                score: 0,
-                width: 0,
-                height: 0,
-            })
-        })
-        .collect())
-}
-
-fn is_lutris_art_url(url: &str) -> bool {
-    url.strip_prefix("https://")
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(host, path)| host == "lutris.net" && !path.is_empty() && url.len() < 4096)
+    let key = key.ok_or(ArtworkError::MissingApiKey)?;
+    search_with_using(name, key, cancellation, requester)
 }
 
 /// Downloads a discovered image to a new file. Existing files are never overwritten.
@@ -393,7 +316,7 @@ fn download_bytes_using(
     if cancellation.is_cancelled() {
         return Err(ArtworkError::Cancelled);
     }
-    if !is_lutris_art_url(&artwork.url) && !is_sgdb_image_url(&artwork.url) {
+    if !is_sgdb_image_url(&artwork.url) {
         return Err(ArtworkError::Http("Untrusted artwork URL".into()));
     }
     let bytes = invoke_request(requester, &artwork.url, None, cancellation)?;
@@ -421,7 +344,12 @@ fn default_key_file() -> Option<String> {
     read_key_file(&dirs.config_dir().join("cervus").join("steamgriddb.key"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn default_key_file() -> Option<String> {
+    crate::infra::sgdb_key::read()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn default_key_file() -> Option<String> {
     None
 }
@@ -589,7 +517,16 @@ fn request(
         })?;
         Ok(result.1)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let limit = if url.strip_prefix(API_ROOT).is_some() {
+            MAX_RESPONSE_BYTES
+        } else {
+            MAX_ARTWORK_BYTES
+        };
+        crate::infra::artwork_linux::get(url, key, limit, cancellation)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (url, key, cancellation);
         Err(ArtworkError::Http(
@@ -620,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn mocked_search_runs_sgdb_then_lutris_without_network() {
+    fn mocked_search_only_queries_sgdb_for_missing_artwork() {
         use std::sync::Mutex;
 
         let calls = Mutex::new(Vec::new());
@@ -639,8 +576,6 @@ mod tests {
                 br#"{"success":true,"data":[{"url":"https://cdn2.steamgriddb.com/grid.png","width":600,"height":900,"score":5}]}"#.as_slice()
             } else if url.contains("/heroes/game/7") || url.contains("/icons/game/7") {
                 br#"{"success":true,"data":[]}"#.as_slice()
-            } else if url.starts_with(LUTRIS_API_ROOT) {
-                br#"{"results":[{"name":"Example","coverart":"https://lutris.net/games/grid.png","banner_url":"https://lutris.net/games/hero.png","icon_url":"https://lutris.net/games/icon.png"}]}"#.as_slice()
             } else {
                 return Err(ArtworkError::Http("unexpected mock URL".into()));
             };
@@ -649,15 +584,43 @@ mod tests {
 
         let results =
             search_using("Example", Some("mock-secret"), None, &cancellation, &mock).unwrap();
-        assert_eq!(results.len(), 3);
+        assert_eq!(results.len(), 1);
         let calls = calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 5);
-        assert!(calls[..4]
+        assert_eq!(calls.len(), 4);
+        assert!(calls
             .iter()
             .all(|(_, key)| key.as_deref() == Some("mock-secret")));
-        assert_eq!(calls[4].1, None);
-        assert!(calls[..4].iter().all(|(url, _)| url.starts_with(API_ROOT)));
-        assert!(calls[4].0.starts_with(LUTRIS_API_ROOT));
+        assert!(calls.iter().all(|(url, _)| url.starts_with(API_ROOT)));
+    }
+
+    #[test]
+    fn missing_key_never_requests_network() {
+        let token = crate::infra::artwork_winhttp_async::Cancellation::default();
+        let mock =
+            |_: &str, _: Option<&str>, _: &crate::infra::artwork_winhttp_async::Cancellation| {
+                panic!("No debe efectuarse ninguna solicitud sin clave")
+            };
+        assert!(matches!(
+            search_resolved_using("Example", None, &token, &mock),
+            Err(ArtworkError::MissingApiKey)
+        ));
+    }
+
+    #[test]
+    fn sgdb_error_never_triggers_fallback() {
+        let token = crate::infra::artwork_winhttp_async::Cancellation::default();
+        let calls = std::cell::Cell::new(0);
+        let mock =
+            |url: &str, _: Option<&str>, _: &crate::infra::artwork_winhttp_async::Cancellation| {
+                calls.set(calls.get() + 1);
+                assert!(url.starts_with(API_ROOT));
+                Err(ArtworkError::RateLimited)
+            };
+        assert!(matches!(
+            search_using("Example", Some("test-key"), None, &token, &mock),
+            Err(ArtworkError::RateLimited)
+        ));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
@@ -681,7 +644,7 @@ mod tests {
         assert_eq!(
             calls.get(),
             1,
-            "cancelled SGDB lookup must not fall back to Lutris"
+            "La cancelación debe detener las solicitudes posteriores"
         );
     }
 
@@ -739,35 +702,23 @@ mod tests {
     }
 
     #[test]
-    fn lutris_results_map_only_requested_missing_kinds() {
-        let response: LutrisResponse = parse(br#"{"results":[{"name":"Game","coverart":"https://lutris.net/games/cover.png","banner_url":"https://lutris.net/games/banner.jpg","icon_url":"https://lutris.net/games/icon.png"}]}"#).unwrap();
-        let game = response.results.into_iter().next().unwrap();
-        assert_eq!(game.name, "Game");
-        assert!(is_lutris_art_url(game.coverart.as_deref().unwrap()));
-        assert_eq!(
-            missing_kinds(&[Artwork {
-                kind: ArtworkKind::Grid,
-                url: "https://example.invalid/cover.png".into(),
-                score: 1,
-                width: 600,
-                height: 900,
-            }]),
-            vec![ArtworkKind::Hero, ArtworkKind::Icon]
-        );
-    }
-
-    #[test]
-    fn lutris_image_url_requires_exact_https_host() {
-        assert!(is_lutris_art_url("https://lutris.net/art.png"));
-        assert!(!is_lutris_art_url("http://lutris.net/art.png"));
-        assert!(!is_lutris_art_url(
-            "https://lutris.net.evil.invalid/art.png"
+    fn lutris_download_is_rejected_without_network() {
+        let token = crate::infra::artwork_winhttp_async::Cancellation::default();
+        let art = Artwork {
+            kind: ArtworkKind::Grid,
+            url: "https://lutris.net/art.png".into(),
+            score: 0,
+            width: 0,
+            height: 0,
+        };
+        let mock =
+            |_: &str, _: Option<&str>, _: &crate::infra::artwork_winhttp_async::Cancellation| {
+                panic!("No debe descargarse desde Lutris")
+            };
+        assert!(matches!(
+            download_bytes_using(&art, &token, &mock),
+            Err(ArtworkError::Http(_))
         ));
-        assert!(!is_lutris_art_url(concat!(
-            "https://lutris.net",
-            "@",
-            "evil.invalid/art.png"
-        )));
     }
 
     #[test]

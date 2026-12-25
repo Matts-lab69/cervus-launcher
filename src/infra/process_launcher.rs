@@ -187,9 +187,23 @@ impl GameLauncher for WindowsProcessLauncher {
             _ => {
                 let mut native = Command::new(&game.executable);
                 native.args(&game.args);
+                #[cfg(windows)]
+                native.envs(&game.environment);
                 native
             }
         };
+        if extension == "exe"
+            && game.platform == crate::domain::game::Platform::Native
+            && !matches!(game.source, GameSource::Steam { .. })
+        {
+            use std::os::windows::process::CommandExt;
+            let class = match game.process_priority {
+                crate::domain::game::ProcessPriority::Normal => 0x0000_0020,
+                crate::domain::game::ProcessPriority::Low => 0x0000_4000,
+                crate::domain::game::ProcessPriority::High => 0x0000_0080,
+            };
+            command.creation_flags(class);
+        }
         let working_dir = game
             .working_dir
             .as_deref()

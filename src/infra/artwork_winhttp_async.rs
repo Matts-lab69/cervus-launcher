@@ -125,7 +125,7 @@ fn parse_https_endpoint(url: &str) -> Result<(&str, &str), Error> {
     }
     if !matches!(
         host,
-        "www.steamgriddb.com" | "cdn.steamgriddb.com" | "cdn2.steamgriddb.com" | "lutris.net"
+        "www.steamgriddb.com" | "cdn.steamgriddb.com" | "cdn2.steamgriddb.com"
     ) {
         return Err(Error::Failed("Untrusted artwork host".into()));
     }
@@ -251,6 +251,10 @@ mod tests {
     fn endpoint_parser_rejects_untrusted_hosts() {
         assert_eq!(
             parse_https_endpoint("https://example.test/art.png"),
+            Err(Error::Failed("Untrusted artwork host".into()))
+        );
+        assert_eq!(
+            parse_https_endpoint("https://lutris.net/art.png"),
             Err(Error::Failed("Untrusted artwork host".into()))
         );
     }

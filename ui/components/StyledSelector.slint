@@ -29,8 +29,8 @@ export component StyledSelector inherits FocusScope {
     changed is-open => { if !root.is-open { root.draft-index = root.current-index; } }
 
     Rectangle {
-        background: Theme.input; border-width: root.has-focus ? 2px : 1px;
-        border-color: root.has-focus ? Theme.accent : Theme.border; border-radius: Theme.radius-small;
+        background: Theme.input; border-width: root.has-focus ? Theme.border-width * 2 : Theme.border-width;
+        border-color: root.has-focus ? Theme.border-focus : Theme.accent-outline; border-radius: Theme.radius-token;
         current-label := Text { x: 10px; width: max(0px, parent.width - 42px); height: parent.height; text: root.current-text; color: Theme.text; vertical-alignment: center; overflow: elide; }
         Tooltip { text: @markdown("\{root.current-text}"); }
         Text { x: parent.width - 30px; width: 20px; height: parent.height; text: root.is-open ? "⌃" : "⌄"; color: Theme.text; vertical-alignment: center; horizontal-alignment: center; }
@@ -59,8 +59,8 @@ export component StyledSelector inherits FocusScope {
             }
             Rectangle {
                 width: parent.width; height: parent.height; clip: true;
-                background: Theme.surface; border-width: 1px; border-color: Theme.border;
-                border-radius: Theme.radius-small;
+                background: Theme.surface; border-width: Theme.border-width; border-color: Theme.accent-outline;
+                border-radius: Theme.radius-token;
                 ScrollView {
                     x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                     content-width: max(0px, self.visible-width - 12px);

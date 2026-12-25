@@ -12,7 +12,7 @@ export component Toast inherits Rectangle {
     accessible-label: root.message;
     background: Theme.surface-raised;
     border-radius: Theme.radius-small;
-    border-width: 1px; border-color: Theme.border;
+    border-width: Theme.border-width; border-color: Theme.accent-outline;
     Text { x: 8px; y: 0px; width: max(0px, parent.width - 16px); height: parent.height; text: root.message; color: Theme.text; vertical-alignment: center; overflow: elide; }
     hide-timer := Timer { interval: 6s; running: root.message != "" && !root.persistent; triggered => { root.expired = true; } }
 }

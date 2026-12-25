@@ -2,7 +2,7 @@ import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Texts } from "../texts.slint";
 import { StyledSelector } from "StyledSelector.slint";
-import { StyledCheckBox } from "StyledCheckBox.slint";
+import { StyledSwitch } from "StyledSwitch.slint";
 import { StyledButton } from "StyledButton.slint";
 import { TheTextInput as TextInput } from "TextInput.slint";
 import { IconButton } from "IconButton.slint";
@@ -16,6 +16,8 @@ export component SettingsDialog inherits ScrollView {
     in-out property <bool> reduced-effects;
     in-out property <int> card-size: 1;
     in property <int> log-level: 2;
+    in property <bool> logs-available: false;
+    in property <bool> logs-platform-actions-available: false;
     in property <string> data-path;
     in-out property <string> sgdb-key-input;
     in property <bool> sgdb-key-saved;
@@ -26,15 +28,15 @@ export component SettingsDialog inherits ScrollView {
     callback sgdb-key-action(string, string);
     callback log-level-changed(int);
     callback logs-action(string);
-    content-width: max(0px, self.visible-width - 12px);
+    content-width: max(0px, self.visible-width - Theme.space-3);
     VerticalBox {
-        width: max(0px, root.visible-width - 12px); padding: 0px; spacing: 16px;
+        width: max(0px, root.visible-width - Theme.space-3); padding: 0px; padding-bottom: Theme.space-4; spacing: Theme.space-4;
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: Texts.appearance; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: Texts.appearance; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
             HorizontalBox {
-                padding: 0px; spacing: 8px;
+                padding: 0px; spacing: Theme.space-2;
                 for label[i] in [Texts.theme-system, Texts.theme-light, Texts.theme-dark]: appearance-option := FocusScope {
                     in property <string> accessible-name: Texts.appearance;
                     height: 44px; horizontal-stretch: 1;
@@ -45,8 +47,8 @@ export component SettingsDialog inherits ScrollView {
                     accessible-checked: root.theme-mode == i;
                     accessible-action-default => { root.theme-mode = i; root.theme-changed(); }
                     Rectangle {
-                        width: parent.width; height: parent.height; border-radius: Theme.radius-small;
-                        border-width: 1px;
+                        width: parent.width; height: parent.height; border-radius: Theme.radius-token;
+                        border-width: Theme.border-width;
                         border-color: root.theme-mode == i || appearance-option.has-focus ? Theme.accent : Theme.accent-outline;
                         background: root.theme-mode == i ? Theme.accent-soft : appearance-pointer.has-hover ? Theme.accent-glow : Theme.input;
                         Text { width: parent.width; height: parent.height; text: label; color: Theme.text; font-weight: root.theme-mode == i ? 700 : 400; horizontal-alignment: center; vertical-alignment: center; overflow: elide; Tooltip { text: @markdown("\{label}"); } }
@@ -60,11 +62,11 @@ export component SettingsDialog inherits ScrollView {
             }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
             Text { text: Texts.theme-color; color: Theme.text; font-weight: 600; }
             HorizontalBox {
-                padding: 0px; spacing: 8px; alignment: start;
+                padding: 0px; spacing: Theme.space-2; alignment: start;
                 for preset[i] in Theme.accent-presets: FocusScope {
                     width: 36px; height: 36px;
                     focus-on-click: false;
@@ -75,13 +77,13 @@ export component SettingsDialog inherits ScrollView {
                     accessible-action-default => { root.configured-accent = preset; root.visual-changed(); }
                     Rectangle {
                         width: 36px; height: 36px;
-                        background: transparent; border-radius: 18px;
+                        background: transparent; border-radius: Theme.radius-token;
                         border-width: parent.has-focus ? 2px : 0px;
                         border-color: Theme.accent;
                         Rectangle {
                             x: 3px; y: 3px; width: 30px; height: 30px;
-                            border-radius: 15px;
-                            border-width: 0.5px;
+                            border-radius: Theme.radius-token;
+                            border-width: Theme.border-width;
                             border-color: Theme.accent-preset-colors[i].with-alpha(0.8);
                             background: Theme.accent-preset-colors[i];
                             if root.configured-accent == preset: Icon {
@@ -105,28 +107,26 @@ export component SettingsDialog inherits ScrollView {
             }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            StyledCheckBox {
-                accessible-name: Texts.system-accent;
-                text: Texts.system-accent;
+            StyledSwitch {
+                label: Texts.system-accent;
                 enabled: root.system-accent-available;
-                checked <=> root.use-system-accent;
-                toggled => { root.visual-changed(); }
+                checked: root.use-system-accent;
+                toggled => { root.use-system-accent = !root.use-system-accent; root.visual-changed(); }
             }
             if !root.system-accent-available: Text { text: Texts.system-accent-unavailable; color: Theme.text-muted; wrap: word-wrap; }
-            StyledCheckBox {
-                accessible-name: Texts.reduced-effects;
-                text: Texts.reduced-effects;
-                checked <=> root.reduced-effects;
-                toggled => { root.visual-changed(); }
+            StyledSwitch {
+                label: Texts.reduced-effects;
+                checked: root.reduced-effects;
+                toggled => { root.reduced-effects = !root.reduced-effects; root.visual-changed(); }
             }
             Text { text: Texts.reduced-effects-hint; color: Theme.text-muted; wrap: word-wrap; }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: Texts.library-section; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: Texts.library-section; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
             Text { text: Texts.card-size; color: Theme.text; font-weight: 600; }
             StyledSelector {
                 accessible-name: Texts.card-size;
@@ -137,56 +137,55 @@ export component SettingsDialog inherits ScrollView {
             }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: "SteamGridDB"; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: "SteamGridDB"; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
             Text { text: root.sgdb-key-saved ? "Clave guardada. El valor no se muestra." : "No hay una clave guardada."; color: Theme.text-muted; wrap: word-wrap; }
             TextInput { accessible-name: "Clave API de SteamGridDB"; placeholder-text: "Pega una clave nueva para guardarla"; password: true; text <=> root.sgdb-key-input; }
             HorizontalBox {
-                padding: 0px; spacing: 8px;
+                padding: 0px; spacing: Theme.space-2;
                 StyledButton { horizontal-stretch: 1; text: "Guardar clave"; clicked => { root.sgdb-key-action("save", root.sgdb-key-input); root.sgdb-key-input = ""; } }
                 StyledButton { horizontal-stretch: 1; text: "Eliminar clave"; clicked => { root.sgdb-key-action("clear", ""); } }
             }
-            Text { text: "Se guarda localmente en la configuración de Windows."; color: Theme.text-muted; wrap: word-wrap; }
+            Text { text: "La clave se guarda localmente cuando la plataforma lo permite."; color: Theme.text-muted; wrap: word-wrap; }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: Texts.data-section; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: "Carpeta de configuración"; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
             HorizontalBox {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 padding: 0px;
-                Text { text: root.data-path; color: Theme.text-muted; wrap: word-wrap; horizontal-stretch: 1; }
+                Text { text: root.data-path; color: Theme.text-muted; horizontal-stretch: 1; overflow: elide; Tooltip { text: @markdown("\{root.data-path}"); } }
                 IconButton { icon-name: "open-folder"; accessible-name: Texts.open-data; clicked => { root.open-data(); } }
             }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: "Primer uso"; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: "Primer uso"; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
             StyledButton { text: "Repetir tutorial"; clicked => { root.tutorial-requested(); } }
         }
         VerticalBox {
-            spacing: 8px;
+            spacing: Theme.space-2;
             padding: 0px;
-            Text { text: Texts.logs-section; color: Theme.text; font-size: 1rem; font-weight: 600; }
+            Text { text: Texts.logs-section; color: Theme.text; font-size: Theme.text-md; font-weight: 600; }
+            if !root.logs-available: Text { text: "Los registros no están disponibles en esta plataforma: Cervus aún no guarda archivos de log aquí."; color: Theme.text-muted; wrap: word-wrap; }
+            if root.logs-available && !root.logs-platform-actions-available: Text { text: "Puedes consultar y borrar los registros. Abrir la carpeta y copiar el informe no están disponibles en esta plataforma. El nivel elegido solo se conserva durante esta sesión."; color: Theme.text-muted; wrap: word-wrap; }
             Text { text: Texts.log-level; color: Theme.text; font-weight: 600; }
             Text { text: Texts.log-environment-priority; color: Theme.text-muted; wrap: word-wrap; }
-            StyledSelector {
+            if root.logs-available: StyledSelector {
                 accessible-name: Texts.log-level;
                 open-upwards: true;
                 model: [Texts.log-error, Texts.log-warning, Texts.log-information, Texts.log-debug, Texts.log-trace];
                 current-index: root.log-level;
                 selected => { root.log-level-changed(self.current-index); }
             }
-            VerticalBox {
-                spacing: 8px;
-                padding: 0px;
-                StyledButton { text: Texts.view-logs; clicked => { root.logs-action("view"); } }
-                StyledButton { text: Texts.open-logs-folder; clicked => { root.logs-action("open-folder"); } }
-                StyledButton { text: Texts.copy-error-report; clicked => { root.logs-action("copy-report"); } }
-                StyledButton { text: Texts.clear-logs; destructive: true; clicked => { root.logs-action("clear"); } }
-            }
+            if !root.logs-available: Text { text: "Nivel de registro no configurable en esta plataforma."; color: Theme.text-muted; wrap: word-wrap; }
+            if root.logs-available: StyledButton { text: Texts.view-logs; clicked => { root.logs-action("view"); } }
+            if root.logs-available && root.logs-platform-actions-available: StyledButton { text: Texts.open-logs-folder; clicked => { root.logs-action("open-folder"); } }
+            if root.logs-available && root.logs-platform-actions-available: StyledButton { text: Texts.copy-error-report; clicked => { root.logs-action("copy-report"); } }
+            if root.logs-available: StyledButton { text: Texts.clear-logs; destructive: true; clicked => { root.logs-action("clear"); } }
         }
     }
 }

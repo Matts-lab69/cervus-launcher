@@ -1,4 +1,4 @@
-use crate::application::config::{AppConfig, SearchStore, SortMode, Theme, ViewMode};
+use crate::application::config::{AppConfig, SearchStore, Theme};
 use crate::application::controller::ControllerSnapshot;
 use crate::domain::game::{Game, GameSource};
 use crate::domain::ids::GameId;
@@ -19,6 +19,8 @@ pub struct ViewCache {
     banner_source: Option<crate::ui::media::SourceIdentity>,
     preview_source: Option<crate::ui::media::SourceIdentity>,
     icon_preview_source: Option<crate::ui::media::SourceIdentity>,
+    detail_icon_source: Option<crate::ui::media::SourceIdentity>,
+    expected_detail_icon_source: Option<crate::ui::media::SourceIdentity>,
     pub game_errors: HashMap<String, String>,
     game_rows: Vec<GameRow>,
 }
@@ -90,11 +92,77 @@ pub fn apply_snapshot(
             .unwrap_or_default()
             .into(),
     );
+    ui.set_detail_executable_path(
+        selected
+            .map(|game| game.executable.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_notes(
+        selected
+            .map(|game| game.notes.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_open_steam_before_launch(
+        selected.is_some_and(|game| game.open_steam_before_launch),
+    );
     ui.set_detail_install_id(
         selected
             .map(|game| game.id.to_string())
             .unwrap_or_default()
             .into(),
+    );
+    ui.set_detail_arguments(
+        selected
+            .map(|game| crate::application::arguments::format_arguments(&game.args))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_working_directory(
+        selected
+            .and_then(|game| game.working_dir.as_ref())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_cover_path(
+        selected
+            .and_then(|game| game.cover.as_ref())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_icon_path(
+        selected
+            .and_then(|game| game.icon.as_ref())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_environment(
+        selected
+            .map(|game| {
+                game.environment
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_detail_process_priority_index(
+        selected
+            .map(|game| match game.process_priority {
+                crate::domain::game::ProcessPriority::Normal => 0,
+                crate::domain::game::ProcessPriority::Low => 1,
+                crate::domain::game::ProcessPriority::High => 2,
+            })
+            .unwrap_or(0),
+    );
+    ui.set_detail_process_priority_enabled(
+        selected.is_some_and(crate::domain::game::Game::supports_process_priority),
     );
     ui.set_loading(snapshot.library.is_none() && snapshot.library_error.is_none());
     ui.set_busy(false);
@@ -117,8 +185,6 @@ pub fn apply_snapshot(
         ui.set_search(config.search_filter.clone().into());
         ui.set_tutorial_visible(!config.tutorial_completed);
     }
-    ui.set_sort_index(sort_index(config.sort));
-    ui.set_list_view(config.view_mode == ViewMode::List);
     ui.set_theme_mode(theme_index(config.theme));
     ui.set_section(config.section.min(3) as i32);
     ui.set_configured_accent(visual.accent_color.clone().into());
@@ -190,6 +256,9 @@ pub fn apply_workflow(ui: &MainWindow, state: &crate::ui::workflows::WorkflowSta
     ui.set_import_state(state.import_presentation as i32);
     ui.set_form_valid(state.form_valid && !state.busy);
     ui.set_form_error(state.form_error.clone().into());
+    ui.set_form_executable_error(state.executable_error.clone().into());
+    ui.set_form_working_directory_error(state.working_directory_error.clone().into());
+    ui.set_form_arguments_error(state.arguments_error.clone().into());
     ui.set_import_summary(state.import_summary.clone().into());
     ui.set_dialog(state.dialog.clone().into());
     let form = &state.draft;
@@ -203,6 +272,7 @@ pub fn apply_workflow(ui: &MainWindow, state: &crate::ui::workflows::WorkflowSta
         icon: form.icon.clone().into(),
         notes: form.notes.clone().into(),
         open_steam_before_launch: form.open_steam_before_launch,
+        environment: form.environment.clone().into(),
     };
     if ui.get_form_data() != data {
         ui.set_form_data(data);
@@ -283,22 +353,11 @@ where
 pub fn config_from_preferences(
     current: &AppConfig,
     section: i32,
-    sort: i32,
-    list_view: bool,
+    _sort: i32,
+    _list_view: bool,
     theme: i32,
 ) -> AppConfig {
     let mut next = current.clone();
-    next.sort = match sort {
-        1 => SortMode::LastPlayed,
-        2 => SortMode::Playtime,
-        3 => SortMode::AddedAt,
-        _ => SortMode::Name,
-    };
-    next.view_mode = if list_view {
-        ViewMode::List
-    } else {
-        ViewMode::Grid
-    };
     next.theme = match theme {
         1 => Theme::Light,
         2 => Theme::Dark,
@@ -382,7 +441,7 @@ pub fn visible_games(snapshot: &ControllerSnapshot) -> Vec<&Game> {
                 _ => true,
             }
     });
-    sort_games(&mut games, snapshot.config.sort);
+    games.sort_by_key(|game| game.name.to_lowercase());
     games
 }
 
@@ -410,6 +469,15 @@ pub fn prepare_media_generation(
         ui.set_form_icon_preview(Image::default());
         cache.icon_preview_source = None;
     }
+    let detail_icon = keys
+        .iter()
+        .find(|key| key.id == crate::ui::media_coordinator::DETAIL_ICON_PREVIEW_ID)
+        .map(|key| key.source.clone());
+    if cache.detail_icon_source.as_ref() != detail_icon.as_ref() {
+        ui.set_detail_icon_preview(Image::default());
+        cache.detail_icon_source = None;
+    }
+    cache.expected_detail_icon_source = detail_icon;
     for id in rejected {
         cache.covers.remove(id);
         cache.cover_order.retain(|cached| cached != id);
@@ -473,6 +541,19 @@ pub fn apply_prepared_media(
         ui.set_form_icon_preview(image);
         return;
     }
+    if prepared.key.id == crate::ui::media_coordinator::DETAIL_ICON_PREVIEW_ID {
+        if !detail_icon_result_is_current(
+            prepared.key.generation,
+            cache.media_generation,
+            cache.expected_detail_icon_source.as_ref(),
+            &prepared.key.source,
+        ) {
+            return;
+        }
+        cache.detail_icon_source = Some(prepared.key.source);
+        ui.set_detail_icon_preview(image);
+        return;
+    }
     if prepared.key.width == 64 {
         if ui.get_selected_id().as_str() == prepared.key.id {
             cache.banner_source = Some(prepared.key.source);
@@ -516,6 +597,15 @@ pub fn apply_prepared_media(
     }
 }
 
+fn detail_icon_result_is_current(
+    result_generation: u64,
+    current_generation: u64,
+    expected: Option<&crate::ui::media::SourceIdentity>,
+    result: &crate::ui::media::SourceIdentity,
+) -> bool {
+    result_generation == current_generation && expected == Some(result)
+}
+
 fn resolve_selection<'a>(selected: Option<&str>, games: Option<&'a [Game]>) -> Option<&'a Game> {
     let games = games?;
     selected.and_then(|value| {
@@ -528,24 +618,6 @@ fn resolve_selection<'a>(selected: Option<&str>, games: Option<&'a [Game]>) -> O
                     .find(|game| game.legacy_id.as_deref() == Some(value))
             })
     })
-}
-
-fn sort_games(games: &mut [&Game], sort: SortMode) {
-    games.sort_by(|left, right| match sort {
-        SortMode::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
-        SortMode::LastPlayed => right.last_played.cmp(&left.last_played),
-        SortMode::Playtime => right.playtime_secs.cmp(&left.playtime_secs),
-        SortMode::AddedAt => right.added_at.cmp(&left.added_at),
-    });
-}
-
-fn sort_index(sort: SortMode) -> i32 {
-    match sort {
-        SortMode::Name => 0,
-        SortMode::LastPlayed => 1,
-        SortMode::Playtime => 2,
-        SortMode::AddedAt => 3,
-    }
 }
 
 fn theme_index(theme: Theme) -> i32 {
@@ -629,9 +701,55 @@ fn single_line(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_error_text, navigation_counts, parse_accent, single_line, sync_model};
+    use super::{
+        detail_icon_result_is_current, load_error_text, navigation_counts, parse_accent,
+        single_line, sync_model, visible_games,
+    };
+    use crate::application::config::AppConfig;
+    use crate::application::controller::ControllerSnapshot;
     use crate::domain::ids::GameId;
     use slint::{Model, ModelRc, VecModel};
+
+    fn media_source(path: &str) -> crate::ui::media::SourceIdentity {
+        crate::ui::media::SourceIdentity {
+            path: path.into(),
+            length: 32,
+            modified_nanos: 1,
+        }
+    }
+
+    #[test]
+    fn selected_icon_preview_rejects_old_generation_and_other_games() {
+        let first = media_source("/games/first.png");
+        let second = media_source("/games/second.png");
+
+        assert!(detail_icon_result_is_current(8, 8, Some(&first), &first));
+        assert!(!detail_icon_result_is_current(7, 8, Some(&first), &first));
+        assert!(!detail_icon_result_is_current(8, 8, Some(&second), &first));
+        assert!(!detail_icon_result_is_current(8, 8, None, &first));
+    }
+
+    #[test]
+    fn changing_selected_icon_invalidates_old_result_and_accepts_only_current_source() {
+        let old = Some(media_source("/games/first.png"));
+        let selected = Some(media_source("/games/second.png"));
+        assert_ne!(old, selected);
+        assert!(selected
+            .as_ref()
+            .is_some_and(|source| old.as_ref() != Some(source)));
+        assert!(!detail_icon_result_is_current(
+            9,
+            9,
+            selected.as_ref(),
+            old.as_ref().unwrap()
+        ));
+        assert!(detail_icon_result_is_current(
+            9,
+            9,
+            selected.as_ref(),
+            selected.as_ref().unwrap()
+        ));
+    }
 
     #[test]
     fn sync_model_updates_rows_without_replacing_equal_length_model() {
@@ -715,5 +833,103 @@ mod tests {
                 .unwrap();
         played.playtime_secs = 1;
         assert_eq!(navigation_counts(&[favorite, played]), [2, 1, 1, 1]);
+    }
+
+    #[test]
+    fn all_games_are_sorted_by_name_regardless_of_saved_sort_preference() {
+        let mut newest =
+            crate::domain::game::Game::new(GameId::random(), "Newest", "/games/newest.exe".into())
+                .unwrap();
+        newest.added_at = 30;
+        let mut unplayed = crate::domain::game::Game::new(
+            GameId::random(),
+            "Unplayed",
+            "/games/unplayed.exe".into(),
+        )
+        .unwrap();
+        unplayed.added_at = 20;
+        let mut oldest =
+            crate::domain::game::Game::new(GameId::random(), "Oldest", "/games/oldest.exe".into())
+                .unwrap();
+        oldest.added_at = 10;
+        oldest.last_played = Some(100);
+        let mut library = crate::domain::library::Library::new(
+            crate::domain::ids::LibraryId::default_library(),
+            "Test",
+        );
+        library.games = vec![oldest, newest, unplayed];
+        let snapshot = ControllerSnapshot {
+            library: Some(library),
+            config: AppConfig {
+                section: 0,
+                sort: crate::application::config::SortMode::AddedAt,
+                ..Default::default()
+            },
+            library_error: None,
+            config_error: None,
+            status: None,
+            running: Vec::new(),
+            missing_executables: Vec::new(),
+        };
+
+        let visible = visible_games(&snapshot);
+        assert_eq!(
+            visible
+                .iter()
+                .map(|game| game.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Newest", "Oldest", "Unplayed"]
+        );
+        assert!(visible
+            .iter()
+            .any(|game| game.name == "Unplayed" && game.last_played.is_none()));
+    }
+
+    #[test]
+    fn section_filters_keep_favorites_recent_and_most_played_distinct() {
+        let mut favorite =
+            crate::domain::game::Game::new(GameId::random(), "Zulu", "/games/zulu.exe".into())
+                .unwrap();
+        favorite.favorite = true;
+        favorite.last_played = Some(10);
+        favorite.playtime_secs = 1;
+        let mut recent =
+            crate::domain::game::Game::new(GameId::random(), "Alpha", "/games/alpha.exe".into())
+                .unwrap();
+        recent.last_played = Some(20);
+        let other =
+            crate::domain::game::Game::new(GameId::random(), "Beta", "/games/beta.exe".into())
+                .unwrap();
+        let mut library = crate::domain::library::Library::new(
+            crate::domain::ids::LibraryId::default_library(),
+            "Test",
+        );
+        library.games = vec![favorite, recent, other];
+
+        for (section, expected) in [
+            (1, vec!["Zulu"]),
+            (2, vec!["Alpha", "Zulu"]),
+            (3, vec!["Zulu"]),
+        ] {
+            let snapshot = ControllerSnapshot {
+                library: Some(library.clone()),
+                config: AppConfig {
+                    section,
+                    ..Default::default()
+                },
+                library_error: None,
+                config_error: None,
+                status: None,
+                running: Vec::new(),
+                missing_executables: Vec::new(),
+            };
+            assert_eq!(
+                visible_games(&snapshot)
+                    .iter()
+                    .map(|game| game.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 }

@@ -146,6 +146,55 @@ fn failed_library_load_blocks_mutation_launch_and_save() {
 }
 
 #[test]
+fn reset_statistics_clears_and_persists_both_fields() {
+    let (mut controller, id, store, _) = setup(false, false, false, Duration::from_secs(60));
+    let mut game = controller
+        .snapshot()
+        .library
+        .unwrap()
+        .find(&id)
+        .unwrap()
+        .clone();
+    game.last_played = Some(123);
+    game.playtime_secs = 456;
+    controller.edit(game).unwrap();
+    controller.reset_statistics(&id).unwrap();
+    let persisted = store.persisted.lock().unwrap().clone().unwrap();
+    let game = persisted.find(&id).unwrap();
+    assert_eq!(game.last_played, None);
+    assert_eq!(game.playtime_secs, 0);
+}
+
+#[test]
+fn reset_statistics_rejects_active_or_missing_games() {
+    let (mut controller, id, _, _) = setup(false, false, false, Duration::from_secs(60));
+    controller.launch(&id).unwrap();
+    assert!(controller
+        .reset_statistics(&id)
+        .unwrap_err()
+        .contains("Detén"));
+    controller.stop(&id).unwrap();
+    let missing = GameId::new("missing-game").unwrap();
+    assert_eq!(
+        controller.reset_statistics(&missing).unwrap_err(),
+        "Juego no encontrado"
+    );
+}
+
+#[test]
+fn failed_statistics_reset_save_is_retried_by_checkpoint() {
+    let (mut controller, id, store, _) = setup(false, false, true, Duration::from_secs(60));
+    assert!(controller.reset_statistics(&id).is_err());
+    assert!(controller.has_pending_writes());
+    controller.checkpoint();
+    let persisted = store.persisted.lock().unwrap().clone().unwrap();
+    let game = persisted.find(&id).unwrap();
+    assert_eq!(game.last_played, None);
+    assert_eq!(game.playtime_secs, 0);
+    assert!(!controller.has_pending_writes());
+}
+
+#[test]
 fn retry_load_after_failed_save_preserves_unsaved_mutation() {
     let (mut controller, _, store, _) = setup(false, false, true, Duration::from_secs(60));
     let new_id = GameId::new("pending-game").unwrap();

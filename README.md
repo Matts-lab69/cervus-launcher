@@ -34,13 +34,38 @@ a compatible linker and Windows SDK; installing a Rust target alone is not
 enough to link a release. No such setup was installed in this checkout.
 Linux compilation does not provide Windows runtime validation.
 
-To distribute a standalone Windows build, copy `assets/optibep` to
-`assets/optibep` beside `cervus-launcher.exe`, preserving the four variant
-directories. CI includes these files in the Windows artifact. No payload is
-downloaded by the launcher. OptiBep installation changes files in the game's
-directory; backups and a recovery journal support reversal. Antivirus or
-anti-cheat software may prevent loading or prohibit modifications. Windows
-installation and recovery are not yet runtime-tested.
+### Game optimization compatibility
+
+The Optimization page is manual guidance only. Cervus does not apply or
+restore Unreal INI profiles or install, recover, or uninstall OptiBep/BepInEx
+in this release. No game has verified compatibility for automated file
+changes. The presence or absence of visible anti-cheat does not authorize a
+change; a journal stored next to a game is not trusted proof of file ownership.
+Existing journals and backups are left untouched.
+
+For Fortnite and other competitive, protected, or unverified games, use the
+in-game settings and publisher documentation. For example, use the video
+menu's available rendering mode and frame-rate cap. Do not add DLLs, modify
+binaries or game memory, interfere with anti-cheat, or force undocumented
+settings. This is not certification or a guarantee against sanctions. If
+an old installation needs cleanup, consult the publisher about its official
+repair options; Cervus does not automatically delete or restore those files.
+
+Before automatic changes can be enabled for a specific game, Cervus needs
+documented permission for that tool and target, trusted transaction records
+outside the game tree, and a filesystem implementation verified to reject
+link/reparse substitutions and concurrent edits. Matching a digest stored in
+the same legacy journal is not evidence of who created the backup.
+
+Native Windows process priority is a separate launch preference. It uses a
+documented process creation flag; it does not edit game files, change system
+services, or inject anything. Cervus does not recommend non-default priority
+or custom launch arguments as a game-specific optimization.
+
+This source-only checkout and CI artifacts do not include `assets/optibep`.
+Cervus does not download those files. No optional binary is required to build
+or run this release. Provenance and licensing of some historical DLLs remain
+unverified; do not redistribute them pending verification.
 
 Demo data is seeded only when no library file exists. Its three entries use
 demonstration executable paths; they are not bundled playable games. Use a
@@ -74,3 +99,12 @@ actual target before comparing renderer choices or claiming a memory reduction.
 ## Current limitations
 
 Windows runtime behavior must be validated on Windows; CI build success alone does not establish it. Steam lifecycle tracking requires an exact game executable and AppID confirmation, and may not include unobserved or breakaway helper processes. Shortcut dispatch can lose tracking when its wrapper exits early. Closing Cervus checkpoints measured time without stopping the game; time after the launcher exits is not measured or recovered by a later launch. Linux is not a supported game-launch runtime. See [the Windows testing checklist](docs/TESTING_WINDOWS.md).
+
+## Third-party materials and publication status
+
+The historical OptiBep payload and BepInEx licensing limitations are documented
+in [THIRD_PARTY.md](THIRD_PARTY.md). The latest tree is source-only. Do not
+redistribute the historical DLLs; their manifest hashes establish integrity
+only, not provenance or licensing. See the [optimizer compatibility guide](docs/OPTIMIZADORES_COMPATIBILIDAD.md).
+This update preserves existing remote history; older private commits must not
+be treated as approved distribution artifacts.

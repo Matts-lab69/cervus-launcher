@@ -156,6 +156,7 @@ fn main() -> Result<(), slint::PlatformError> {
         icon: Default::default(),
         open_steam_before_launch: false,
         notes: "Partida de prueba".into(),
+        environment: "".into(),
     };
     ui.set_form_data(form);
     ui.set_candidates(ModelRc::new(VecModel::from(vec![CandidateRow {

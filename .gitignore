@@ -16,3 +16,9 @@ cache/
 /OptiBep/
 __pycache__/
 *.pyc
+
+# Local-only material, not included in source distribution.
+/assets/optibep/
+/Cervus-backups/
+/respaldos/
+/AGENTS.md

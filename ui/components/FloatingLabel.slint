@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+
+export component FloatingLabel inherits Rectangle {
+    in property <string> text;
+    in property <string> owner;
+    in property <bool> active;
+    in property <bool> hovered: false;
+    in property <bool> above: false;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    in property <length> anchor-width;
+    in property <length> anchor-height;
+    property <length> current-window-width: Theme.window-width;
+    property <length> current-window-height: Theme.window-height;
+    width: 0px;
+    height: 0px;
+    function update-position() {
+        Theme.floating-label-x = max(4px, min(root.anchor-x + (root.anchor-width - min(220px, max(0px, Theme.window-width - 8px))) / 2, Theme.window-width - min(220px, max(0px, Theme.window-width - 8px)) - 4px));
+        Theme.floating-label-y = max(4px, min(root.above || root.anchor-y + root.anchor-height + 38px > Theme.window-height ? root.anchor-y - 38px : root.anchor-y + root.anchor-height + 6px, Theme.window-height - 36px));
+    }
+    changed anchor-x => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    changed anchor-y => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    changed anchor-width => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    changed anchor-height => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    changed current-window-width => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    changed current-window-height => { if root.active && Theme.floating-label-owner == root.owner { root.update-position(); } }
+    Timer {
+        interval: 500ms;
+        running: root.active && root.text != "" && (root.hovered || Theme.floating-label-owner == "");
+        triggered => {
+            root.update-position();
+            if root.active && (root.hovered || Theme.floating-label-owner == "") {
+                Theme.floating-label-text = root.text;
+                Theme.floating-label-owner = root.owner;
+            }
+        }
+    }
+    changed active => { if !root.active && Theme.floating-label-owner == root.owner { Theme.floating-label-text = ""; Theme.floating-label-owner = ""; } }
+}

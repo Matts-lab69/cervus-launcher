@@ -1,0 +1,55 @@
+import { HorizontalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export component StyledSwitch inherits FocusScope {
+    in property <bool> checked: false;
+    in property <string> label: "";
+    callback toggled();
+
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(); } }
+    min-height: 40px;
+    function toggle() { if root.enabled { root.toggled(); } }
+
+    HorizontalBox {
+        padding: 0px;
+        spacing: Theme.space-2;
+        Text {
+            text: root.label;
+            color: root.enabled ? Theme.text : Theme.disabled-text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            width: 44px;
+            height: 40px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 44px;
+                height: 24px;
+                border-radius: Theme.radius-token;
+                border-width: root.has-focus ? 2px : 1px;
+                border-color: !root.enabled ? Theme.border : root.has-focus ? Theme.accent : Theme.accent-outline;
+                background: !root.enabled ? Theme.button-disabled : root.checked ? Theme.accent : Theme.dark-input;
+                Rectangle {
+                    x: root.checked ? 22px : 3px;
+                    y: 3px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: Theme.radius-token;
+                    background: !root.enabled ? Theme.disabled-text.with-alpha(0.45) : root.checked ? Theme.cover : Theme.dark-disabled-text;
+                }
+            }
+        }
+    }
+    TouchArea { enabled: root.enabled; clicked => { root.focus(); root.toggle(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Space || event.text == Key.Return) { root.toggle(); accept }
+        else { reject }
+    }
+}

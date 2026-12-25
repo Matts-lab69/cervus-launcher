@@ -13,6 +13,8 @@ use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 static LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 static STOPS: AtomicUsize = AtomicUsize::new(0);
@@ -71,13 +73,76 @@ fn launch_stop_retry_and_preferences_are_routed_through_engine() {
     assert_eq!(config.section, 2);
     assert_eq!(
         config.sort,
-        cervus_launcher::application::config::SortMode::AddedAt
+        cervus_launcher::application::config::SortMode::Name
     );
     assert_eq!(
         config.theme,
         cervus_launcher::application::config::Theme::Dark
     );
     assert!(app.controller.snapshot().running.is_empty());
+}
+
+struct PendingSteamLauncher(Arc<(Mutex<(bool, bool)>, Condvar)>);
+impl GameLauncher for PendingSteamLauncher {
+    fn launch(&self, _: &Game) -> Result<Box<dyn RunningProcess>, InfraError> {
+        unreachable!("Steam launch uses launch_with_cancel")
+    }
+
+    fn launch_with_cancel(
+        &self,
+        _: &Game,
+        _: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Box<dyn RunningProcess>, InfraError> {
+        let (state, changed) = &*self.0;
+        let mut state = state.lock().unwrap();
+        state.0 = true;
+        changed.notify_all();
+        while !state.1 {
+            state = changed.wait(state).unwrap();
+        }
+        Ok(Box::new(FakeProcess))
+    }
+}
+
+#[test]
+fn statistics_reset_is_rejected_while_steam_launch_is_pending() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryLibraryStore::new(None, AppConfig::new()));
+    let port: Arc<dyn LibraryStore> = store.clone();
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let launcher: Arc<dyn GameLauncher> = Arc::new(PendingSteamLauncher(gate.clone()));
+    let mut controller = AppController::new(port.clone(), launcher);
+    controller.load();
+    let (sender, _receiver) = mpsc::channel();
+    let mut app = UiEngine::new(controller, port, temp.path().to_path_buf(), sender);
+
+    let id = cervus_launcher::domain::ids::GameId::new("pending-steam-game").unwrap();
+    let mut game = Game::new(id, "Pending Steam", std::env::current_exe().unwrap()).unwrap();
+    game.open_steam_before_launch = true;
+    game.last_played = Some(123);
+    game.playtime_secs = 456;
+    app.controller.add(game).unwrap();
+    app.handle(Command::Launch(id.to_string()));
+
+    let (state, changed) = &*gate;
+    let mut state = state.lock().unwrap();
+    while !state.0 {
+        let (next, timeout) = changed.wait_timeout(state, Duration::from_secs(5)).unwrap();
+        state = next;
+        assert!(!timeout.timed_out(), "Steam launch worker entered");
+    }
+    drop(state);
+
+    app.handle(Command::ResetStatistics(id.to_string()));
+    assert!(app.controller.snapshot().status.unwrap().contains("inicio"));
+    let persisted = store.load_library().unwrap();
+    let unchanged = persisted.find(&id).unwrap();
+    assert_eq!(unchanged.last_played, Some(123));
+    assert_eq!(unchanged.playtime_secs, 456);
+
+    let (state, changed) = &*gate;
+    state.lock().unwrap().1 = true;
+    changed.notify_all();
 }
 
 fn form(root: &Path) -> GameForm {
@@ -184,6 +249,56 @@ fn failed_running_game_removal_clears_confirmation_without_removing_game() {
     app.handle(Command::Remove(id));
     assert!(app.workflow.dialog.is_empty());
     assert_eq!(store.load_library().unwrap().games.len(), 1);
+}
+
+#[test]
+fn manual_artwork_opening_routes_dialog_and_cancel_closes_workflow() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, store) = engine(temp.path());
+    app.handle(Command::FormChanged(form(temp.path())));
+    app.handle(Command::SubmitForm);
+    let id = store.load_library().unwrap().games[0].id.to_string();
+    app.handle(Command::Select(Some(id.clone())));
+    app.handle(Command::ShowDialog("artwork".into()));
+    assert_eq!(app.workflow.dialog, "artwork");
+    app.handle(Command::CancelWorkflow);
+    assert!(app.workflow.dialog.is_empty());
+}
+
+#[test]
+fn manual_artwork_application_requires_selected_game_and_cached_image() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, store) = engine(temp.path());
+    app.handle(Command::FormChanged(form(temp.path())));
+    app.handle(Command::SubmitForm);
+    let id = store.load_library().unwrap().games[0].id.to_string();
+    app.handle(Command::Select(Some(id.clone())));
+    let cache = temp.path().join("cache/artwork-manual");
+    std::fs::create_dir_all(&cache).unwrap();
+    let image = cache.join("cover.png");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\nfixture").unwrap();
+
+    app.handle(Command::ApplyManualArtwork {
+        game_id: id.clone(),
+        path: image.clone(),
+    });
+    assert_eq!(
+        store.load_library().unwrap().games[0].cover.as_deref(),
+        Some(image.as_path())
+    );
+
+    let outside = temp.path().join("outside.png");
+    std::fs::write(&outside, b"\x89PNG\r\n\x1a\nfixture").unwrap();
+    app.handle(Command::ApplyManualArtwork {
+        game_id: id,
+        path: outside,
+    });
+    assert!(app
+        .controller
+        .snapshot()
+        .status
+        .unwrap()
+        .contains("cache de portadas"));
 }
 
 #[test]

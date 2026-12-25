@@ -4,9 +4,18 @@ Run this checklist on Windows 10 version 1809 or later, or Windows 11, x64. CI c
 
 - [ ] First launch creates and opens a usable library and configuration.
 - [ ] Add a game by selecting its folder and executable; launch a native executable.
+- [ ] For a native `.exe`, change per-game process priority among Normal, Low
+  (below-normal) and High; confirm autosave acknowledgement and persistence after
+  restart. Verify legacy entries without the field use Normal. Confirm Steam,
+  `.bat`, `.cmd` and `.lnk` launches do not receive a per-game priority setting.
+  Confirm this changes only the Windows process scheduling class; it does not
+  raise privileges, guarantee performance, or change CPU affinity/boost policy.
 - [ ] Import a folder/library and confirm duplicate handling and metadata.
 - [ ] Import installed Steam games when Steam is installed; verify graceful empty/error behavior when it is absent or unavailable.
 - [ ] Launch a long-running game, verify elapsed time advances, then Stop and confirm the owned process tree is stopped.
+- [ ] Reset one stopped game's statistics, cancel once and confirm once; restart
+  and verify persistence. Verify reset is blocked while the game runs or its
+  Steam launch is pending, and a selection change clears confirmation.
 - [ ] Close Cervus while a game is open; confirm the game remains open and persisted state is usable on next launch. Only time measured before launcher exit is checkpointed; no later session reattachment is currently promised.
 - [ ] Corrupt `library.toml`; confirm Cervus reports the load problem, preserves the original, and creates a backup rather than overwriting it.
 - [ ] Place an empty `portable.txt` next to the executable; verify app data is stored in the adjacent `data` folder. Remove the marker and confirm normal per-user data location is used.
@@ -16,6 +25,16 @@ Run this checklist on Windows 10 version 1809 or later, or Windows 11, x64. CI c
 - [ ] Test `.lnk` and `.bat` entries, including tracking behavior and rejected unsafe arguments; do not assume wrapper exit means the game exited.
 - [ ] Verify keyboard focus, navigation, and activation without a mouse, including dialogs.
 - [ ] Change configuration preferences, restart, and confirm they persist in `config.toml`.
+- [ ] Open per-game settings in wide and narrow windows; navigate each section
+  with keyboard, close with Escape and verify that all controls remain reachable.
+  Scroll through the manual optimizer guidance and change sections after scrolling; verify
+  the navigation stays accessible and the new section starts at the top.
+- [ ] Edit notes and working directory, save, restart and verify persistence;
+  test invalid paths, malformed arguments and Cancel without losing prior data.
+- [ ] Verify Optimization is manual guidance only for every selected game.
+  No OptiBep install, uninstall, journal recovery, or Unreal INI apply/restore
+  control should be available. Verify using synthetic entries; do not modify
+  real game installations or old backups.
 
 ## Aurora/glass redesign acceptance
 
@@ -57,3 +76,9 @@ successful Windows compilation must not be recorded as a pass here.
 Steam tracking requires an exact selected executable and corroboration that the AppID is running. Steam startup may time out; helper processes outside the game installation tree may not be tracked. `.lnk` launch tracking can be lost when the dispatch wrapper exits early. Stop targets only processes Cervus can safely identify; these limitations should be recorded rather than treated as a successful game-lifecycle test.
 
 No Windows runtime result is claimed by this checklist or by CI build success.
+# Runtime checklist: per-game launch environment
+
+- Add/edit a native Windows executable with `NAME=value` entries and launch it; verify the child sees the configured variables.
+- Verify an empty value is accepted, malformed names and case-insensitive duplicates are rejected, and editing/restarting retains values.
+- Verify variables are not applied to Steam launches or `.bat`, `.cmd`, and `.lnk` shell-dispatched launches.
+- Inspect logs during successful and failed launches; environment names and values must not be logged.

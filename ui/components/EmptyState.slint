@@ -7,8 +7,8 @@ export component EmptyState inherits VerticalBox {
     in property <bool> empty-library: true;
     callback add-requested();
     callback folder-import-requested();
-    spacing: 12px; alignment: center;
-    Text { text: root.empty-library ? Texts.no-games : Texts.no-results; color: Theme.text; font-size: 1.5rem; font-weight: 700; horizontal-alignment: center; overflow: elide; Tooltip { text: @markdown("\{root.empty-library ? Texts.no-games : Texts.no-results}"); } }
+    spacing: Theme.space-3; alignment: center;
+    Text { text: root.empty-library ? Texts.no-games : Texts.no-results; color: Theme.text; font-size: 1rem * Theme.text-150; font-weight: 700; horizontal-alignment: center; overflow: elide; Tooltip { text: @markdown("\{root.empty-library ? Texts.no-games : Texts.no-results}"); } }
     Text { text: root.empty-library ? Texts.empty-help : Texts.no-filter-results-hint; color: Theme.secondary; horizontal-alignment: center; wrap: word-wrap; }
     if root.empty-library: StyledButton { text: Texts.add-first; accent: true; clicked => { root.add-requested(); } }
     if root.empty-library: StyledButton { text: Texts.import-folder; clicked => { root.folder-import-requested(); } }

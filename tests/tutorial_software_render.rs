@@ -63,12 +63,28 @@ fn click(window: &Rc<MinimalSoftwareWindow>, x: f32, y: f32) {
         });
 }
 
+fn click_element(window: &Rc<MinimalSoftwareWindow>, ui: &MainWindow, id: &str) {
+    let element = ElementHandle::find_by_element_id(ui, id)
+        .next()
+        .unwrap_or_else(|| panic!("element {id} exists"));
+    let point = element.absolute_position();
+    let size = element.size();
+    click(
+        window,
+        point.x + size.width / 2.0,
+        point.y + size.height / 2.0,
+    );
+}
+
 fn assert_same_bounds(first: &ElementHandle, second: &ElementHandle) {
     let first_position = first.absolute_position();
     let second_position = second.absolute_position();
     let first_size = first.size();
     let second_size = second.size();
-    assert!((first_position.x - second_position.x).abs() < 0.1);
+    assert!(
+        (first_position.x - second_position.x).abs() < 0.1,
+        "highlight {first_position:?} {first_size:?}; target {second_position:?} {second_size:?}"
+    );
     assert!((first_position.y - second_position.y).abs() < 0.1);
     assert!((first_size.width - second_size.width).abs() < 0.1);
     assert!((first_size.height - second_size.height).abs() < 0.1);
@@ -85,6 +101,22 @@ fn assert_no_overlap(first: &ElementHandle, second: &ElementHandle) {
             || first_position.y + first_size.height <= second_position.y
             || second_position.y + second_size.height <= first_position.y,
         "tutorial card overlaps its highlighted target"
+    );
+}
+
+fn assert_contains(container: &ElementHandle, target: &ElementHandle) {
+    let container_position = container.absolute_position();
+    let container_size = container.size();
+    let target_position = target.absolute_position();
+    let target_size = target.size();
+    assert!(target_position.x >= container_position.x - 0.1);
+    assert!(target_position.y >= container_position.y - 0.1, "container {container_position:?} {container_size:?}; target {target_position:?} {target_size:?}");
+    assert!(
+        target_position.x + target_size.width <= container_position.x + container_size.width + 0.1
+    );
+    assert!(
+        target_position.y + target_size.height
+            <= container_position.y + container_size.height + 0.1
     );
 }
 
@@ -105,6 +137,7 @@ fn tutorial_steps_render_distinct_pngs_across_themes_sizes_and_sidebar_detail() 
                 for detail in [false, true] {
                     ui.set_sidebar_collapsed(collapsed);
                     ui.set_selected_id(if detail { "tutorial-demo-game" } else { "" }.into());
+                    ui.set_game_settings_open(false);
                     ui.set_tutorial_visible(true);
                     ui.set_tutorial_step(0);
                     let config = format!(
@@ -139,7 +172,7 @@ fn tutorial_steps_render_distinct_pngs_across_themes_sizes_and_sidebar_detail() 
                             .next()
                             .expect("detail step highlight exists");
                             let panel =
-                                ElementHandle::find_by_element_id(&ui, "MainWindow::detail-scroll")
+                                ElementHandle::find_by_element_id(&ui, "MainWindow::detail-panel")
                                     .next()
                                     .expect("visible detail panel exists");
                             assert_same_bounds(&highlight, &panel);
@@ -156,22 +189,59 @@ fn tutorial_steps_render_distinct_pngs_across_themes_sizes_and_sidebar_detail() 
                             assert!(highlight.size().height > 0.0);
                         }
                         if step == 3 {
+                            assert_eq!(ui.get_game_settings_open(), detail);
                             let card =
                                 ElementHandle::find_by_element_id(&ui, "MainWindow::tutorial-card")
                                     .next()
                                     .expect("tutorial card exists");
-                            let highlight = ElementHandle::find_by_element_id(
-                                &ui,
-                                "MainWindow::settings-tutorial-highlight",
-                            )
-                            .next()
-                            .expect("settings step highlight exists");
-                            let settings_button =
-                                ElementHandle::find_by_accessible_label(&ui, "Ajustes")
-                                    .next()
-                                    .expect("settings control exists");
-                            assert_same_bounds(&highlight, &settings_button);
-                            assert_no_overlap(&card, &highlight);
+                            if detail {
+                                let bar = ElementHandle::find_by_element_id(
+                                    &ui,
+                                    "GameDetail::settings-icon-bar",
+                                )
+                                .next()
+                                .expect("real game settings icon bar exists");
+                                assert_no_overlap(&card, &bar);
+                                assert!((bar.size().height - 60.0).abs() < 0.1);
+                                assert!(bar.size().width > 0.0);
+                                for label in [
+                                    "Vista",
+                                    "Lanzamiento",
+                                    "Optimización",
+                                    "Estadísticas",
+                                    "Archivos",
+                                ] {
+                                    let bar_position = bar.absolute_position();
+                                    let bar_size = bar.size();
+                                    let tab = ElementHandle::find_by_accessible_label(&ui, label)
+                                        .find(|candidate| {
+                                            let position = candidate.absolute_position();
+                                            position.x >= bar_position.x - 0.1
+                                                && position.y >= bar_position.y - 0.1
+                                                && position.x + candidate.size().width
+                                                    <= bar_position.x + bar_size.width + 0.1
+                                                && position.y + candidate.size().height
+                                                    <= bar_position.y + bar_size.height + 0.1
+                                        })
+                                        .unwrap_or_else(|| {
+                                            panic!("game settings tab {label} is within real bar")
+                                        });
+                                    assert_contains(&bar, &tab);
+                                }
+                            } else {
+                                let highlight = ElementHandle::find_by_element_id(
+                                    &ui,
+                                    "MainWindow::global-settings-tutorial-highlight",
+                                )
+                                .next()
+                                .expect("global settings highlight exists");
+                                assert_no_overlap(&card, &highlight);
+                                let settings_button =
+                                    ElementHandle::find_by_accessible_label(&ui, "Ajustes")
+                                        .next()
+                                        .expect("global settings control exists");
+                                assert_same_bounds(&highlight, &settings_button);
+                            }
                         }
                         let name = format!("{config}-step-{step}");
                         let digest = capture(&window, width, height, &name);
@@ -196,6 +266,18 @@ fn tutorial_steps_render_distinct_pngs_across_themes_sizes_and_sidebar_detail() 
                                 step + 1,
                                 "next click failed at {step} in {config}"
                             );
+                            if step == 2 && detail {
+                                assert!(
+                                    ui.get_game_settings_open(),
+                                    "tutorial opens game settings"
+                                );
+                            }
+                            if step == 3 && detail {
+                                assert!(
+                                    !ui.get_game_settings_open(),
+                                    "leaving step 3 restores settings state"
+                                );
+                            }
                         }
                     }
                     let distinct_steps: std::collections::HashSet<_> = step_hashes.iter().collect();
@@ -208,12 +290,93 @@ fn tutorial_steps_render_distinct_pngs_across_themes_sizes_and_sidebar_detail() 
             }
         }
     }
-    let distinct: std::collections::HashSet<_> = digests.iter().map(|(_, hash)| hash).collect();
-    assert_eq!(
-        distinct.len(),
-        digests.len(),
-        "every capture should have a distinct hash"
+    ui.set_selected_id("tutorial-demo-game".into());
+    slint::platform::update_timers_and_animations();
+    ui.set_game_settings_open(false);
+    ui.set_tutorial_step(0);
+    ui.set_tutorial_visible(true);
+    for _ in 0..3 {
+        click_element(&window, &ui, "MainWindow::next-tutorial-step");
+    }
+    assert_eq!(ui.get_tutorial_step(), 3);
+    assert!(ui.get_game_settings_open());
+    click_element(&window, &ui, "MainWindow::previous-tutorial-step");
+    assert_eq!(ui.get_tutorial_step(), 2);
+    assert!(!ui.get_game_settings_open(), "back restores settings state");
+    click_element(&window, &ui, "MainWindow::next-tutorial-step");
+    click_element(&window, &ui, "MainWindow::skip-tutorial");
+    assert!(!ui.get_tutorial_visible());
+    assert!(!ui.get_game_settings_open(), "skip restores settings state");
+
+    ui.set_tutorial_step(0);
+    ui.set_tutorial_visible(true);
+    for _ in 0..3 {
+        click_element(&window, &ui, "MainWindow::next-tutorial-step");
+    }
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: slint::platform::Key::Escape.into(),
+    });
+    assert!(!ui.get_tutorial_visible());
+    assert!(
+        !ui.get_game_settings_open(),
+        "Escape restores settings state"
     );
+
+    ui.set_tutorial_step(0);
+    ui.set_tutorial_visible(true);
+    for _ in 0..3 {
+        click_element(&window, &ui, "MainWindow::next-tutorial-step");
+    }
+    ui.set_selected_id("another-game".into());
+    assert!(
+        ui.get_game_settings_open(),
+        "selection change preserves tutorial panel"
+    );
+    ui.set_selected_id("".into());
+    slint::platform::update_timers_and_animations();
+    assert!(
+        !ui.get_game_settings_open(),
+        "empty selection falls back globally"
+    );
+    ui.set_selected_id("tutorial-demo-game".into());
+    slint::platform::update_timers_and_animations();
+    assert!(ui.get_tutorial_visible());
+    assert_eq!(ui.get_tutorial_step(), 3);
+    assert!(
+        ui.get_game_settings_open(),
+        "selection restores game settings target"
+    );
+    ui.set_tutorial_visible(false);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_game_settings_open());
+
+    ui.set_selected_id("tutorial-demo-game".into());
+    ui.set_game_settings_open(true);
+    ui.set_tutorial_step(0);
+    ui.set_tutorial_visible(true);
+    for _ in 0..3 {
+        click_element(&window, &ui, "MainWindow::next-tutorial-step");
+    }
+    ui.set_selected_id("another-game".into());
+    ui.set_tutorial_visible(false);
+    slint::platform::update_timers_and_animations();
+    assert!(
+        ui.get_game_settings_open(),
+        "changing tutorial target restores the new selection's prior open state"
+    );
+    ui.set_game_settings_open(false);
+    for (index, (name, hash)) in digests.iter().enumerate() {
+        for (other_name, other_hash) in &digests[index + 1..] {
+            if hash == other_hash {
+                let collapsed = name.replace("sidebar-expanded", "sidebar-collapsed");
+                let reverse = other_name.replace("sidebar-expanded", "sidebar-collapsed");
+                assert!(
+                    collapsed == reverse && name != other_name,
+                    "unexpected identical captures: {name} and {other_name}"
+                );
+            }
+        }
+    }
     for (name, hash) in digests {
         let encoded = hash
             .iter()

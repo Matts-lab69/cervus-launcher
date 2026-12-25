@@ -24,21 +24,23 @@ export component GameCard inherits Rectangle {
     property <bool> pulse-on: false;
     property <bool> has-status: root.missing || root.error != "";
     running-pulse := Timer { interval: 700ms; running: root.running && !Theme.reduced-effects; triggered => { root.pulse-on = !root.pulse-on; } }
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-token;
+    border-width: Theme.border-width;
+    border-color: root.selected || focus-scope.has-focus ? Theme.accent-outline : Theme.accent.with-alpha(0.16);
     clip: true;
-    background: root.selected || pointer.has-hover ? Theme.accent-soft : Theme.surface;
+    background: root.selected || focus-scope.has-focus ? Theme.accent-soft : pointer.has-hover ? Theme.surface-raised : Theme.surface;
     accessible-role: button;
     accessible-label: root.name;
     VerticalBox {
         padding: 0px; spacing: 0px;
         Rectangle {
-            width: root.list-view ? parent.width : root.cover-width; height: root.list-view ? 0px : root.cover-width * 1.5;
-            background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-card; clip: true;
+            width: root.list-view ? parent.width : min(root.cover-width, root.width); height: root.list-view ? 0px : min(root.cover-width, root.width) * 1.5;
+            background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-token; clip: true;
             if root.has-cover: Image { width: parent.width; height: parent.height; source: root.cover; image-fit: contain; }
-            if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 2.5rem; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+            if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 1rem * Theme.text-250; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
             if root.selected || pointer.has-hover: Rectangle { width: parent.width; height: parent.height; background: Theme.accent.with-alpha(root.selected ? 0.12 : 0.08); }
             Rectangle { y: parent.height - (root.has-status ? 68px : 48px); width: parent.width; height: root.has-status ? 68px : 48px; background: Theme.scrim; }
-            if root.running: Rectangle { x: 8px; y: 8px; width: 8px; height: 8px; border-radius: 4px; opacity: Theme.reduced-effects ? 1 : (root.pulse-on ? 0.65 : 1); background: Theme.success; Tooltip { text: @markdown("\{Texts.running}"); } }
+            if root.running: Rectangle { x: 8px; y: 8px; width: 8px; height: 8px; border-radius: Theme.radius-token; opacity: Theme.reduced-effects ? 1 : (root.pulse-on ? 0.65 : 1); background: Theme.success; Tooltip { text: @markdown("\{Texts.running}"); } }
             if root.missing: Rectangle {
                 x: 8px; y: root.running ? 24px : 8px; width: 28px; height: 28px;
                 background: Theme.surface; border-radius: Theme.radius-small;
@@ -46,12 +48,12 @@ export component GameCard inherits Rectangle {
                 Tooltip { text: @markdown("\{Texts.file-missing}"); }
             }
             Text { x: 8px; y: parent.height - (root.has-status ? 63px : 43px); width: parent.width - 16px; text: root.name; color: Theme.cover; font-weight: 700; overflow: elide; }
-            Text { x: 8px; y: parent.height - (root.has-status ? 42px : 22px); width: parent.width - 16px; text: root.playtime; color: Theme.cover-muted; font-size: 0.75rem; overflow: elide; }
-            if root.has-status: Text { x: 8px; y: parent.height - 21px; width: parent.width - 16px; text: root.missing ? Texts.file-missing : root.error; color: Theme.cover; font-size: 0.75rem; overflow: elide; }
+            Text { x: 8px; y: parent.height - (root.has-status ? 42px : 22px); width: parent.width - 16px; text: root.playtime; color: Theme.cover-muted; font-size: 1rem * Theme.text-075; overflow: elide; }
+            if root.has-status: Text { x: 8px; y: parent.height - 21px; width: parent.width - 16px; text: root.missing ? Texts.file-missing : root.error; color: Theme.cover; font-size: 1rem * Theme.text-075; overflow: elide; }
         }
         if root.list-view: Text { width: max(0px, parent.width - 56px); text: root.name + " · " + root.playtime; color: Theme.text; font-weight: 700; overflow: elide; }
-        if root.list-view && root.missing: Text { width: max(0px, parent.width - 56px); text: Texts.file-missing; color: Theme.warning; font-size: 0.75rem; overflow: elide; }
-        if root.list-view && !root.missing && root.error != "": Text { width: max(0px, parent.width - 56px); text: root.error; color: Theme.error; font-size: 0.75rem; overflow: elide; }
+        if root.list-view && root.missing: Text { width: max(0px, parent.width - 56px); text: Texts.file-missing; color: Theme.warning; font-size: 1rem * Theme.text-075; overflow: elide; }
+        if root.list-view && !root.missing && root.error != "": Text { width: max(0px, parent.width - 56px); text: root.error; color: Theme.error; font-size: 1rem * Theme.text-075; overflow: elide; }
     }
     focus-scope := FocusScope {
         width: parent.width; height: parent.height;
@@ -72,12 +74,12 @@ export component GameCard inherits Rectangle {
         accessible-checkable: true;
         accessible-checked: root.favorite;
         Rectangle {
-            width: parent.width; height: parent.height; border-radius: 20px;
+            width: parent.width; height: parent.height; border-radius: Theme.radius-token;
             border-width: 1px;
             border-color: parent.has-focus ? Theme.accent : area.has-hover ? Theme.accent : Theme.accent-outline;
             background: area.pressed ? Theme.button-pressed : root.favorite ? Theme.accent-soft : Theme.surface-glass;
             if area.has-hover || parent.has-focus: Rectangle {
-                width: parent.width; height: parent.height; border-radius: 20px;
+                width: parent.width; height: parent.height; border-radius: Theme.radius-token;
                 background: Theme.accent-glow;
             }
             Icon {

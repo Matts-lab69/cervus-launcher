@@ -183,10 +183,13 @@ fn candidate_order(a: &Candidate, b: &Candidate) -> Ordering {
 fn name_similarity(folder: &str, executable: &str) -> i64 {
     let folder = normalize_name(folder);
     let executable = normalize_name(executable);
+    if folder.is_empty() || executable.is_empty() {
+        return 0;
+    }
     if folder == executable {
         return 10;
     }
-    if !folder.is_empty() && (executable.contains(&folder) || folder.contains(&executable)) {
+    if executable.contains(&folder) || folder.contains(&executable) {
         return 7;
     }
     let folder_tokens: Vec<_> = folder.split_whitespace().collect();

@@ -29,6 +29,9 @@ pub struct WorkflowState {
     pub draft: GameForm,
     pub candidates: Vec<Candidate>,
     pub form_error: String,
+    pub executable_error: String,
+    pub working_directory_error: String,
+    pub arguments_error: String,
     pub form_valid: bool,
     pub imports: Vec<ImportEntry>,
     pub import_summary: String,
@@ -56,9 +59,38 @@ impl WorkflowState {
             Ok(_) => {
                 self.form_valid = true;
                 self.form_error.clear();
+                self.executable_error.clear();
+                self.working_directory_error.clear();
+                self.arguments_error.clear();
             }
             Err(error) => {
                 self.form_valid = false;
+                self.executable_error = error
+                    .reasons
+                    .iter()
+                    .find(|reason| {
+                        [
+                            crate::ui::copy::SELECT_GAME_EXECUTABLE,
+                            crate::ui::copy::SUPPORTED_EXECUTABLE_TYPES,
+                            crate::ui::copy::EXECUTABLE_UNREADABLE,
+                            crate::ui::copy::EXECUTABLE_NOT_FILE,
+                            crate::ui::copy::EXECUTABLE_ALREADY_IN_LIBRARY,
+                        ]
+                        .contains(&reason.as_str())
+                    })
+                    .cloned()
+                    .unwrap_or_default();
+                self.working_directory_error = error
+                    .reasons
+                    .iter()
+                    .find(|reason| reason.as_str() == crate::ui::copy::WORKING_FOLDER_NOT_FOUND)
+                    .cloned()
+                    .unwrap_or_default();
+                self.arguments_error =
+                    crate::application::arguments::parse_arguments(&self.draft.args)
+                        .err()
+                        .map(|error| error.message.to_owned())
+                        .unwrap_or_default();
                 self.form_error = error.reasons.join(" ");
             }
         }
@@ -81,6 +113,9 @@ impl WorkflowState {
         self.draft = GameForm::default();
         self.candidates.clear();
         self.form_error.clear();
+        self.executable_error.clear();
+        self.working_directory_error.clear();
+        self.arguments_error.clear();
         self.form_valid = false;
         self.dialog = "add".into();
         self.import_presentation = ImportPresentation::None;
@@ -91,6 +126,9 @@ impl WorkflowState {
         self.draft = GameForm::from_game(game);
         self.candidates.clear();
         self.form_error.clear();
+        self.executable_error.clear();
+        self.working_directory_error.clear();
+        self.arguments_error.clear();
         self.form_valid = false;
         self.dialog = "edit".into();
         self.import_presentation = ImportPresentation::None;

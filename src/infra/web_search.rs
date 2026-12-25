@@ -32,22 +32,8 @@ fn encode_query(query: &str) -> String {
     encoded
 }
 
-#[cfg(windows)]
-pub fn open_search(store: SearchStore, name: &str) -> Result<(), String> {
-    let url = search_url(store, name).ok_or_else(|| "El nombre del juego está vacío".to_owned())?;
-    let executable = crate::diagnostics::platform::system_directory()
-        .map_err(str::to_owned)?
-        .join("rundll32.exe");
-    std::process::Command::new(executable)
-        .args(["url.dll,FileProtocolHandler", &url])
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("No se pudo abrir el navegador: {error}"))
-}
-
-#[cfg(not(windows))]
 pub fn open_search(_store: SearchStore, _name: &str) -> Result<(), String> {
-    Err("La apertura de búsquedas web está disponible solo en Windows".into())
+    Err("La búsqueda web en tiendas está deshabilitada por la política de privacidad".into())
 }
 
 #[cfg(test)]
@@ -69,5 +55,23 @@ mod tests {
     #[test]
     fn rejects_blank_names() {
         assert_eq!(search_url(SearchStore::Gog, "  "), None);
+    }
+
+    #[test]
+    fn store_search_is_always_blocked() {
+        for store in [
+            SearchStore::Steam,
+            SearchStore::Epic,
+            SearchStore::Gog,
+            SearchStore::Amazon,
+            SearchStore::Itch,
+        ] {
+            for name in ["Juego", "", "  "] {
+                assert_eq!(
+                    open_search(store, name),
+                    Err("La búsqueda web en tiendas está deshabilitada por la política de privacidad".into())
+                );
+            }
+        }
     }
 }

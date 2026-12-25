@@ -1,6 +1,6 @@
 use crate::ui::controller_worker::ControllerCommand;
 use crate::ui::game_form::GameForm;
-use crate::ui::runtime::UiRuntime;
+use crate::ui::runtime::{UiEvent, UiRuntime};
 use crate::ui::{CandidateRow, FormData, ImportRow, MainWindow, Texts};
 use slint::{ComponentHandle, Model, VecModel};
 use std::cell::{Cell, RefCell};
@@ -108,16 +108,146 @@ fn apply_artwork_candidates(
 }
 
 fn artwork_message(error: &str) -> String {
-    if error.contains("clave de SteamGridDB") {
-        "No hay clave de SteamGridDB y Lutris no devolvió una portada utilizable.".into()
-    } else {
-        error.split_whitespace().collect::<Vec<_>>().join(" ")
+    error.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn invalidate_artwork(
+    latest: &Cell<u64>,
+    candidates: &RefCell<Vec<crate::ui::artwork_manual::Candidate>>,
+    preview: &RefCell<Option<std::path::PathBuf>>,
+) {
+    latest.set(0);
+    candidates.borrow_mut().clear();
+    *preview.borrow_mut() = None;
+}
+
+fn cancel_artwork_preview(
+    ui: Option<&MainWindow>,
+    latest: &Cell<u64>,
+    preview: &RefCell<Option<std::path::PathBuf>>,
+) {
+    latest.set(0);
+    *preview.borrow_mut() = None;
+    let Some(ui) = ui else { return };
+    let rows = ui
+        .get_artwork_results()
+        .iter()
+        .map(|mut row| {
+            row.selected = false;
+            row
+        })
+        .collect::<Vec<_>>();
+    ui.set_artwork_results(Rc::new(VecModel::from(rows)).into());
+    ui.set_artwork_busy(false);
+    ui.set_artwork_state(0);
+    ui.set_artwork_preview_available(false);
+}
+
+fn artwork_event_is_current(
+    operation: u64,
+    latest: u64,
+    dialog: &str,
+    owner: &str,
+    selected: &str,
+) -> bool {
+    operation != 0
+        && operation == latest
+        && dialog == "artwork"
+        && !owner.is_empty()
+        && owner == selected
+}
+
+fn drain_inline_removals(
+    close_barrier: &mut Option<mpsc::Receiver<()>>,
+    events: &mpsc::Receiver<UiEvent>,
+    names: &mut crate::ui::inline_name::InlineNameAutosave,
+    fields: &mut crate::ui::inline_game_field::InlineGameFieldAutosave,
+) -> bool {
+    // Observe the barrier before draining: the worker sent every earlier removal
+    // before acknowledging it. A disconnected worker cannot send more removals.
+    let waiting = close_barrier
+        .as_ref()
+        .is_some_and(|ack| matches!(ack.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    if !waiting {
+        *close_barrier = None;
     }
+    for UiEvent::GameRemoved(id) in events.try_iter() {
+        names.remove_game(&id);
+        fields.remove_game(&id);
+    }
+    !waiting
+}
+
+fn advance_inline_close(
+    ui: &MainWindow,
+    closing: &Cell<bool>,
+    prepare_sent: &Cell<bool>,
+    name_state: &crate::ui::inline_name::InlineNameAutosave,
+    field_state: &crate::ui::inline_game_field::InlineGameFieldAutosave,
+    commands: &mpsc::Sender<ControllerCommand>,
+) {
+    if !closing.get() {
+        return;
+    }
+    if name_state.has_error() || field_state.has_error() {
+        if name_state.has_work() || field_state.has_work() {
+            return;
+        }
+        closing.set(false);
+        prepare_sent.set(false);
+        ui.set_inline_save_closing(false);
+        ui.set_status("Hay cambios inline sin guardar. Reinténtalos antes de cerrar.".into());
+        ui.set_status_error(true);
+        return;
+    }
+    if !name_state.has_work() && !field_state.has_work() && !prepare_sent.replace(true) {
+        if let Err(error) = commands.send(ControllerCommand::PrepareClose) {
+            closing.set(false);
+            prepare_sent.set(false);
+            ui.set_inline_save_closing(false);
+            ui.set_status(format!("No se pudo cerrar con seguridad: {error}").into());
+            ui.set_status_error(true);
+        }
+    }
+}
+
+fn publish_inline_field_state(
+    ui: &MainWindow,
+    state: &crate::ui::inline_game_field::InlineGameFieldAutosave,
+    id: &str,
+) {
+    use crate::application::inline_edit::GameField;
+    let (pending, error) = state.view(id);
+    ui.set_inline_field_pending(pending);
+    ui.set_inline_field_error(error.into());
+    ui.set_inline_arguments_error(state.field_error(id, GameField::Arguments).into());
+    ui.set_inline_working_directory_error(
+        state.field_error(id, GameField::WorkingDirectory).into(),
+    );
+    ui.set_inline_cover_error(state.field_error(id, GameField::Cover).into());
+    ui.set_inline_icon_error(state.field_error(id, GameField::Icon).into());
+    ui.set_inline_environment_error(state.field_error(id, GameField::Environment).into());
+    ui.set_inline_priority_error(state.field_error(id, GameField::ProcessPriority).into());
+    ui.set_inline_executable_error(state.field_error(id, GameField::Executable).into());
+    ui.set_inline_install_directory_error(
+        state.field_error(id, GameField::InstallDirectory).into(),
+    );
+    ui.set_inline_notes_error(state.field_error(id, GameField::Notes).into());
+    ui.set_inline_steam_error(
+        state
+            .field_error(id, GameField::OpenSteamBeforeLaunch)
+            .into(),
+    );
 }
 
 enum LogTask {
     PreviousCrash,
     Action(String, i32),
+}
+
+pub(super) fn optimizer_command(action: &str, id: &str) -> Option<ControllerCommand> {
+    (action.starts_with("optibep-") || action.starts_with("unreal-"))
+        .then(|| ControllerCommand::OptimizerMutation(id.to_owned()))
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
@@ -138,13 +268,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.set_artwork_games(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
     ui.set_artwork_results(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
     ui.set_status(crate::ui::copy::LOADING.into());
+    ui.set_logs_available(cfg!(any(windows, target_os = "linux")));
+    ui.set_logs_platform_actions_available(cfg!(windows));
     ui.set_log_level(crate::diagnostics::log_level());
     let texts = ui.global::<Texts>();
     let logs_error_title = texts.get_logs_error_title().to_string();
     let logs_error_message = texts.get_logs_error_message().to_string();
     let logs_copied_message = texts.get_logs_copied_message().to_string();
     let clear_logs_title = texts.get_clear_logs_title().to_string();
-    let clear_logs_message = texts.get_clear_logs_message().to_string();
+    let clear_logs_message = if cfg!(windows) {
+        texts.get_clear_logs_message().to_string()
+    } else {
+        "¿Borrar los registros?".to_string()
+    };
     let logs_ui = ui.as_weak();
     let (logs_sender, logs_receiver) = mpsc::channel();
     let logs_worker_ui = logs_ui.clone();
@@ -232,7 +368,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let runtime = match UiRuntime::start(ui.as_weak()) {
+    let mut runtime = match UiRuntime::start(ui.as_weak()) {
         Ok(runtime) => runtime,
         Err(error) => {
             ui.set_loading(false);
@@ -306,6 +442,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let title_library_folder = texts.get_pick_library_folder().to_string();
     let action_artwork_worker = artwork_manual.clone();
     let action_artwork_owner = artwork_owner.clone();
+    let action_artwork_latest = artwork_latest.clone();
+    let action_artwork_candidates = artwork_candidates.clone();
+    let action_artwork_preview = artwork_preview_path.clone();
     ui.on_action(move |action, value| {
         let action = action.as_str();
         let value = value.to_string();
@@ -331,6 +470,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             "cancel-launch" => Some(ControllerCommand::CancelLaunch(String::new())),
             "stop" => Some(ControllerCommand::Stop(value)),
             "favorite" => Some(ControllerCommand::ToggleFavorite(value)),
+            "reset-statistics" => Some(ControllerCommand::ResetStatistics(value)),
             "confirm-remove" => Some(ControllerCommand::Remove(value)),
             "retry-load" => Some(ControllerCommand::RetryLoad),
             "retry-save" => Some(ControllerCommand::RetrySave),
@@ -341,7 +481,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         ui.set_status("Selecciona un juego antes de buscar una portada.".into());
                         ui.set_status_error(true);
                     } else {
+                        invalidate_artwork(
+                            &action_artwork_latest,
+                            &action_artwork_candidates,
+                            &action_artwork_preview,
+                        );
+                        if let Some(worker) = &action_artwork_worker {
+                            worker.cancel();
+                        }
                         *action_artwork_owner.borrow_mut() = ui.get_selected_id().to_string();
+                        ui.set_artwork_busy(false);
+                        ui.set_artwork_state(0);
                         ui.set_artwork_query(ui.get_detail().name.to_string().into());
                         ui.set_artwork_games(
                             Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into(),
@@ -354,17 +504,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         ui.set_artwork_preview_title("".into());
                         ui.set_artwork_preview_detail("".into());
                         ui.set_dialog("artwork".into());
+                        let _ = commands.send(ControllerCommand::ShowDialog("artwork".into()));
                     }
                 }
                 None
             }
             "cancel-artwork" => {
+                invalidate_artwork(
+                    &action_artwork_latest,
+                    &action_artwork_candidates,
+                    &action_artwork_preview,
+                );
+                action_artwork_owner.borrow_mut().clear();
                 if let Some(worker) = &action_artwork_worker {
                     worker.cancel();
                 }
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_artwork_busy(false);
+                    ui.set_dialog("".into());
                 }
+                let _ = commands.send(ControllerCommand::CancelWorkflow);
                 None
             }
             "add" => {
@@ -425,10 +584,44 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 title: title_cover.clone(),
                 target: String::new(),
             }),
+            "pick-game-cover" => Some(ControllerCommand::RequestDialog {
+                purpose: crate::ui::dialogs::DialogPurpose::Cover,
+                title: title_cover.clone(),
+                target: format!("game-cover:{value}"),
+            }),
+            "pick-game-executable" | "pick-game-install-folder" | "pick-game-working-folder" => {
+                let (purpose, title, field) = match action {
+                    "pick-game-executable" => (
+                        crate::ui::dialogs::DialogPurpose::Executable,
+                        title_executable.clone(),
+                        "executable",
+                    ),
+                    "pick-game-install-folder" => (
+                        crate::ui::dialogs::DialogPurpose::WorkingFolder,
+                        title_game_folder.clone(),
+                        "install",
+                    ),
+                    _ => (
+                        crate::ui::dialogs::DialogPurpose::WorkingFolder,
+                        title_working_dir.clone(),
+                        "working",
+                    ),
+                };
+                Some(ControllerCommand::RequestDialog {
+                    purpose,
+                    title,
+                    target: format!("game-{field}:{value}"),
+                })
+            }
             "pick-icon" => Some(ControllerCommand::RequestDialog {
                 purpose: crate::ui::dialogs::DialogPurpose::Icon,
                 title: title_icon.clone(),
                 target: String::new(),
+            }),
+            "pick-game-icon" => Some(ControllerCommand::RequestDialog {
+                purpose: crate::ui::dialogs::DialogPurpose::Icon,
+                title: title_icon.clone(),
+                target: format!("game-icon:{value}"),
             }),
             "import-folder" => {
                 if let Some(ui) = ui_weak.upgrade() {
@@ -448,33 +641,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             "open-game-folder" => Some(ControllerCommand::OpenFolder(Some(value))),
             "search-game" => Some(ControllerCommand::OpenSearch(value)),
-            action if action.starts_with("optibep-") => {
-                let mut parts = action[8..].split(':');
-                let operation = parts.next().unwrap_or_default().to_owned();
-                let variant = parts
-                    .next()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(0);
-                if operation == "variant" {
-                    Some(ControllerCommand::OptiBepVariantSelected { id: value, variant })
-                } else {
-                    Some(ControllerCommand::OptiBep {
-                        id: value,
-                        action: operation,
-                        variant,
-                    })
-                }
-            }
-            action if action.starts_with("unreal-") => {
-                let mut parts = action[7..].split(':');
-                Some(ControllerCommand::UnrealOptimizer {
-                    id: value,
-                    action: parts.next().unwrap_or_default().to_owned(),
-                    profile: parts.next().and_then(|part| part.parse().ok()).unwrap_or(0),
-                    read_only: parts.next() == Some("true"),
-                    confirmed_anticheat: parts.next() == Some("true"),
-                })
-            }
             "create-shortcuts" => Some(ControllerCommand::ShortcutAction {
                 id: value,
                 remove: false,
@@ -483,9 +649,31 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 id: value,
                 remove: true,
             }),
+            action if action.starts_with("shortcut-") => {
+                let (location, create) = match action {
+                    "shortcut-desktop-on" => {
+                        (crate::infra::shortcuts::ShortcutLocation::Desktop, true)
+                    }
+                    "shortcut-desktop-off" => {
+                        (crate::infra::shortcuts::ShortcutLocation::Desktop, false)
+                    }
+                    "shortcut-start-menu-on" => {
+                        (crate::infra::shortcuts::ShortcutLocation::StartMenu, true)
+                    }
+                    "shortcut-start-menu-off" => {
+                        (crate::infra::shortcuts::ShortcutLocation::StartMenu, false)
+                    }
+                    _ => return,
+                };
+                Some(ControllerCommand::ShortcutLocationAction {
+                    id: value,
+                    location,
+                    create,
+                })
+            }
             "open-data-folder" => Some(ControllerCommand::OpenFolder(None)),
             "focus-search" => None,
-            _ => None,
+            _ => optimizer_command(action, &value),
         };
         if let Some(command) = command {
             if let Err(error) = commands.send(command) {
@@ -504,6 +692,221 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.on_search_store_changed(move |index| {
         let _ = commands.send(ControllerCommand::UpdateSearchStore(index));
     });
+
+    let inline_name_state = Rc::new(RefCell::new(
+        crate::ui::inline_name::InlineNameAutosave::default(),
+    ));
+    let field_state = Rc::new(RefCell::new(
+        crate::ui::inline_game_field::InlineGameFieldAutosave::default(),
+    ));
+    let inline_close_requested = Rc::new(Cell::new(false));
+    let inline_close_prepare_sent = Rc::new(Cell::new(false));
+    let inline_close_barrier = Rc::new(RefCell::new(None));
+    let pending_name = inline_name_state.clone();
+    let inline_ui = ui.as_weak();
+    ui.on_inline_name_edited(move |id, value| {
+        let id = id.to_string();
+        let result = pending_name
+            .borrow_mut()
+            .edit(id.clone(), value.to_string());
+        if let Some(ui) = inline_ui.upgrade() {
+            let (pending, error) = pending_name.borrow().view(&id);
+            ui.set_inline_name_pending(pending);
+            ui.set_inline_name_error(error.into());
+            if result.is_err() {
+                ui.set_status("El nombre no puede estar vacío.".into());
+                ui.set_status_error(true);
+            }
+        }
+    });
+
+    let retry_name_state = inline_name_state.clone();
+    let retry_name_ui = ui.as_weak();
+    ui.on_inline_name_retry(move |id, value| {
+        let id = id.to_string();
+        let _ = retry_name_state.borrow_mut().retry(&id, value.to_string());
+        if let Some(ui) = retry_name_ui.upgrade() {
+            let (pending, error) = retry_name_state.borrow().view(&id);
+            ui.set_inline_name_pending(pending);
+            ui.set_inline_name_error(error.into());
+        }
+    });
+
+    let ack_name_state = inline_name_state.clone();
+    let ack_name_ui = ui.as_weak();
+    ui.on_inline_name_saved(move |request_id, id, success, error| {
+        let result = if success {
+            Ok(())
+        } else {
+            Err(error.to_string())
+        };
+        let mut state = ack_name_state.borrow_mut();
+        if !state.acknowledge(&request_id, &id, result) {
+            return;
+        }
+        if let Some(ui) = ack_name_ui.upgrade() {
+            let selected_id = ui.get_selected_id().to_string();
+            let (pending, error) = state.view(&selected_id);
+            ui.set_inline_name_pending(pending);
+            ui.set_inline_name_error(error.into());
+        }
+    });
+
+    let inline_timer_state = inline_name_state.clone();
+    let inline_timer_field_state = field_state.clone();
+    let removal_events = runtime.take_events();
+    let inline_timer_barrier = inline_close_barrier.clone();
+    let inline_timer_closing = inline_close_requested.clone();
+    let inline_timer_prepare_sent = inline_close_prepare_sent.clone();
+    let inline_timer_commands = runtime.sender();
+    let inline_timer_close_commands = runtime.sender();
+    let inline_timer_ui = ui.as_weak();
+    let inline_timer = slint::Timer::default();
+    inline_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            let Some(ui) = inline_timer_ui.upgrade() else {
+                return;
+            };
+            let selected_id = ui.get_selected_id().to_string();
+            let mut state = inline_timer_state.borrow_mut();
+            let close_ready = drain_inline_removals(
+                &mut inline_timer_barrier.borrow_mut(),
+                &removal_events,
+                &mut state,
+                &mut inline_timer_field_state.borrow_mut(),
+            );
+            let closing = inline_timer_closing.get();
+            if let crate::ui::inline_name::InlineNameEvent::Save {
+                request_id,
+                id,
+                value,
+            } = state.tick_any(closing)
+            {
+                if let Err(error) = inline_timer_commands.send(ControllerCommand::EditGameField {
+                    request_id: request_id.clone(),
+                    id,
+                    field: crate::application::inline_edit::GameField::Name,
+                    value: crate::application::inline_edit::GameFieldValue::Text(value),
+                }) {
+                    state.send_failed(&request_id, error.to_string());
+                }
+            }
+            let (pending, error) = state.view(&selected_id);
+            ui.set_inline_name_pending(pending);
+            ui.set_inline_name_error(error.into());
+            drop(state);
+            if close_ready {
+                advance_inline_close(
+                    &ui,
+                    &inline_timer_closing,
+                    &inline_timer_prepare_sent,
+                    &inline_timer_state.borrow(),
+                    &inline_timer_field_state.borrow(),
+                    &inline_timer_close_commands,
+                );
+            }
+        },
+    );
+
+    let edit_state = field_state.clone();
+    let edit_ui = ui.as_weak();
+    ui.on_inline_game_field_edited(move |id, field, value| {
+        let field = match field {
+            0 => crate::application::inline_edit::GameField::Arguments,
+            1 => crate::application::inline_edit::GameField::WorkingDirectory,
+            2 => crate::application::inline_edit::GameField::Cover,
+            3 => crate::application::inline_edit::GameField::Icon,
+            4 => crate::application::inline_edit::GameField::Environment,
+            5 => crate::application::inline_edit::GameField::ProcessPriority,
+            6 => crate::application::inline_edit::GameField::Executable,
+            7 => crate::application::inline_edit::GameField::InstallDirectory,
+            8 => crate::application::inline_edit::GameField::Notes,
+            9 => crate::application::inline_edit::GameField::OpenSteamBeforeLaunch,
+            _ => return,
+        };
+        let id = id.to_string();
+        edit_state
+            .borrow_mut()
+            .edit(id.clone(), field, value.to_string());
+        if let Some(ui) = edit_ui.upgrade() {
+            publish_inline_field_state(&ui, &edit_state.borrow(), &id);
+        }
+    });
+    let field_ack_state = field_state.clone();
+    let field_ack_ui = ui.as_weak();
+    ui.on_inline_game_field_saved(move |request_id, id, success, error| {
+        let result = if success {
+            Ok(())
+        } else {
+            Err(error.to_string())
+        };
+        let mut state = field_ack_state.borrow_mut();
+        if !state.acknowledge(&request_id, &id, result) {
+            return;
+        }
+        if let Some(ui) = field_ack_ui.upgrade() {
+            let selected = ui.get_selected_id().to_string();
+            publish_inline_field_state(&ui, &state, &selected);
+        }
+    });
+    let retry_field_state = field_state.clone();
+    let retry_field_ui = ui.as_weak();
+    ui.on_inline_game_field_retry(move |id, field| {
+        let id = id.to_string();
+        let field = match field {
+            0 => crate::application::inline_edit::GameField::Arguments,
+            1 => crate::application::inline_edit::GameField::WorkingDirectory,
+            2 => crate::application::inline_edit::GameField::Cover,
+            3 => crate::application::inline_edit::GameField::Icon,
+            4 => crate::application::inline_edit::GameField::Environment,
+            5 => crate::application::inline_edit::GameField::ProcessPriority,
+            6 => crate::application::inline_edit::GameField::Executable,
+            7 => crate::application::inline_edit::GameField::InstallDirectory,
+            8 => crate::application::inline_edit::GameField::Notes,
+            9 => crate::application::inline_edit::GameField::OpenSteamBeforeLaunch,
+            _ => return,
+        };
+        retry_field_state.borrow_mut().retry(&id, field);
+        if let Some(ui) = retry_field_ui.upgrade() {
+            publish_inline_field_state(&ui, &retry_field_state.borrow(), &id);
+        }
+    });
+    let field_timer_state = field_state.clone();
+    let field_timer_closing = inline_close_requested.clone();
+    let field_timer_commands = runtime.sender();
+    let field_timer_ui = ui.as_weak();
+    let field_timer = slint::Timer::default();
+    field_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            let Some(ui) = field_timer_ui.upgrade() else {
+                return;
+            };
+            let selected = ui.get_selected_id().to_string();
+            let mut state = field_timer_state.borrow_mut();
+            let closing = field_timer_closing.get();
+            if let crate::ui::inline_game_field::Event::Save {
+                request_id,
+                id,
+                field,
+                value,
+            } = state.tick_any(closing)
+            {
+                if let Err(error) = field_timer_commands.send(ControllerCommand::EditGameField {
+                    request_id: request_id.clone(),
+                    id,
+                    field,
+                    value: crate::application::inline_edit::GameFieldValue::Text(value),
+                }) {
+                    state.send_failed(&request_id, error.to_string());
+                }
+            }
+            publish_inline_field_state(&ui, &state, &selected);
+        },
+    );
 
     let commands = runtime.sender();
     ui.on_tutorial_completed(move || {
@@ -562,6 +965,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             install_dir: data.install_dir.to_string(),
             executable: data.executable.to_string(),
             args: data.arguments.to_string(),
+            environment: data.environment.to_string(),
             working_dir: data.working_dir.to_string(),
             cover: data.cover.to_string(),
             icon: data.icon.to_string(),
@@ -585,6 +989,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let game_id_state = artwork_game_id.clone();
     let artwork_ui = ui.as_weak();
     ui.on_artwork_search_requested(move |query| {
+        latest.set(0);
         let Some(worker) = &manual_worker else {
             if let Some(ui) = artwork_ui.upgrade() {
                 ui.set_artwork_message("El trabajador de búsqueda no está disponible.".into());
@@ -616,9 +1021,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let manual_worker = artwork_manual.clone();
     let latest = artwork_latest.clone();
     let selected_game = artwork_game_id.clone();
+    let candidate_state = artwork_candidates.clone();
+    let preview_path = artwork_preview_path.clone();
     let artwork_ui = ui.as_weak();
     ui.on_artwork_game_selected(move |id| {
         let Ok(id) = id.parse::<u64>() else { return };
+        invalidate_artwork(&latest, &candidate_state, &preview_path);
         selected_game.set(id);
         let Some(worker) = &manual_worker else { return };
         if let Some(ui) = artwork_ui.upgrade() {
@@ -663,6 +1071,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             return;
         };
         let Some(worker) = &manual_worker else { return };
+        latest.set(0);
         *preview_path.borrow_mut() = None;
         if let Some(ui) = artwork_ui.upgrade() {
             ui.set_artwork_preview_available(false);
@@ -693,19 +1102,22 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
     let manual_worker = artwork_manual.clone();
     let artwork_ui = ui.as_weak();
+    let latest = artwork_latest.clone();
+    let preview_path = artwork_preview_path.clone();
     ui.on_artwork_cancel_requested(move || {
+        let ui = artwork_ui.upgrade();
+        cancel_artwork_preview(ui.as_ref(), &latest, &preview_path);
         if let Some(worker) = &manual_worker {
             worker.cancel();
-        }
-        if let Some(ui) = artwork_ui.upgrade() {
-            ui.set_artwork_busy(false);
-            ui.set_artwork_state(0);
         }
     });
     let commands = runtime.sender();
     let artwork_ui = ui.as_weak();
     let preview_path = artwork_preview_path.clone();
     let apply_owner = artwork_owner.clone();
+    let latest = artwork_latest.clone();
+    let candidate_state = artwork_candidates.clone();
+    let manual_worker = artwork_manual.clone();
     ui.on_artwork_apply_requested(move || {
         let Some(ui) = artwork_ui.upgrade() else {
             return;
@@ -728,9 +1140,22 @@ pub fn run() -> Result<(), slint::PlatformError> {
         if !confirmed {
             return;
         }
+        if ui.get_selected_id().as_str() != game_id
+            || ui.get_dialog() != "artwork"
+            || *apply_owner.borrow() != game_id
+            || preview_path.borrow().as_ref() != Some(&path)
+        {
+            ui.set_artwork_message("La selección actual no es válida.".into());
+            return;
+        }
         if let Err(error) = commands.send(ControllerCommand::ApplyManualArtwork { game_id, path }) {
             ui.set_artwork_message(format!("No se pudo enviar la operación: {error}").into());
             return;
+        }
+        invalidate_artwork(&latest, &candidate_state, &preview_path);
+        apply_owner.borrow_mut().clear();
+        if let Some(worker) = &manual_worker {
+            worker.cancel();
         }
         ui.set_dialog("".into());
         ui.set_status("Aplicando la portada elegida…".into());
@@ -762,6 +1187,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let timer_artwork_latest = artwork_latest.clone();
     let timer_artwork_candidates = artwork_candidates.clone();
     let timer_artwork_preview = artwork_preview_path.clone();
+    let timer_artwork_owner = artwork_owner.clone();
     let mut requested_size: SizeRequest = None;
     timer.start(
         slint::TimerMode::Repeated,
@@ -770,6 +1196,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(events) = artwork_events.as_mut() {
                     while let Ok(event) = events.try_recv() {
+                        let operation = match &event {
+                            crate::ui::artwork_manual::Event::Games { operation, .. }
+                            | crate::ui::artwork_manual::Event::Results { operation, .. }
+                            | crate::ui::artwork_manual::Event::Preview { operation, .. }
+                            | crate::ui::artwork_manual::Event::Cancelled { operation } => *operation,
+                        };
+                        if !artwork_event_is_current(operation, timer_artwork_latest.get(), ui.get_dialog().as_str(), &timer_artwork_owner.borrow(), ui.get_selected_id().as_str()) {
+                            continue;
+                        }
                         match event {
                             crate::ui::artwork_manual::Event::Games { operation, result } if operation == timer_artwork_latest.get() => {
                                 ui.set_artwork_busy(false);
@@ -786,16 +1221,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
                                         ui.set_artwork_state(3);
                                         ui.set_artwork_message(artwork_message(&error).into());
                                     }
-                                }
-                            }
-                            crate::ui::artwork_manual::Event::FallbackResults { operation, result } if operation == timer_artwork_latest.get() => {
-                                ui.set_artwork_busy(false);
-                                ui.set_artwork_games(Rc::new(VecModel::from(Vec::<CandidateRow>::new())).into());
-                                ui.set_artwork_message("Sin clave de SteamGridDB: se usaron resultados manuales disponibles de Lutris.".into());
-                                let fallback_error = result.as_ref().err().cloned();
-                                apply_artwork_candidates(&ui, result, &timer_artwork_candidates);
-                                if let Some(error) = fallback_error {
-                                    ui.set_artwork_message(format!("Sin clave de SteamGridDB; Lutris no pudo completar la búsqueda: {error}").into());
                                 }
                             }
                             crate::ui::artwork_manual::Event::Results { operation, result, .. } if operation == timer_artwork_latest.get() => {
@@ -901,27 +1326,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     let close_commands = runtime.sender();
     let close_ui = ui.as_weak();
+    let close_drain = inline_close_requested.clone();
+    let close_prepare_sent = inline_close_prepare_sent.clone();
     ui.window().on_close_requested(move || {
         if let Some(ui) = close_ui.upgrade() {
+            close_drain.set(true);
+            close_prepare_sent.set(false);
+            ui.set_inline_save_closing(true);
             let _ = close_commands.send(ControllerCommand::Filter(ui.get_search().to_string()));
             let size = ui.window().size().to_logical(ui.window().scale_factor());
             let _ = close_commands.send(ControllerCommand::Geometry(
                 size.width.round() as u32,
                 size.height.round() as u32,
             ));
+            let (ack, barrier) = mpsc::channel();
+            let _ = close_commands.send(ControllerCommand::InlineCloseBarrier(ack));
+            *inline_close_barrier.borrow_mut() = Some(barrier);
+            return slint::CloseRequestResponse::KeepWindowShown;
         }
-        if close_commands
-            .send(ControllerCommand::PrepareClose)
-            .is_err()
-        {
-            slint::CloseRequestResponse::HideWindow
-        } else {
-            slint::CloseRequestResponse::KeepWindowShown
-        }
+        slint::CloseRequestResponse::HideWindow
     });
 
     let result = ui.run();
     timer.stop();
+    inline_timer.stop();
     if let Ok(mut pending) = size_slot.0.lock() {
         *pending = Some((String::new(), std::path::PathBuf::new()));
         size_slot.1.notify_one();
@@ -930,4 +1358,203 @@ pub fn run() -> Result<(), slint::PlatformError> {
     drop(size_join);
     runtime.shutdown();
     result
+}
+
+#[cfg(test)]
+mod inline_removal_tests {
+    use super::*;
+    use crate::application::inline_edit::GameField;
+    use crate::ui::inline_game_field::{Event, InlineGameFieldAutosave};
+    use crate::ui::inline_name::{InlineNameAutosave, InlineNameEvent};
+
+    #[test]
+    fn removing_a_game_discards_only_its_inline_edits() {
+        let (sender, events) = mpsc::channel();
+        let (ack, barrier) = mpsc::channel();
+        let mut barrier = Some(barrier);
+        let mut names = InlineNameAutosave::default();
+        let mut fields = InlineGameFieldAutosave::default();
+        names.edit("removed".into(), "Old edit".into()).unwrap();
+        let InlineNameEvent::Save { request_id, .. } = names.tick_any(true) else {
+            panic!("expected an in-flight name save");
+        };
+        assert!(names.edit("removed".into(), " ".into()).is_err());
+        names.edit("kept".into(), "Keep this edit".into()).unwrap();
+        fields.edit("removed".into(), GameField::Notes, "Old notes".into());
+        let Event::Save {
+            request_id: field_request_id,
+            ..
+        } = fields.tick_any(true)
+        else {
+            panic!("expected an in-flight field save");
+        };
+        fields.send_failed(&field_request_id, "write failed".into());
+        let picker = fields.begin_picker("removed", GameField::Cover);
+        fields.edit("removed".into(), GameField::Arguments, "--old".into());
+        fields.edit("kept".into(), GameField::Notes, "Keep these notes".into());
+        assert!(names.has_error());
+        assert!(fields.has_error());
+
+        assert!(!drain_inline_removals(
+            &mut barrier,
+            &events,
+            &mut names,
+            &mut fields,
+        ));
+        assert!(names.has_error());
+        assert!(fields.has_error());
+
+        sender.send(UiEvent::GameRemoved("removed".into())).unwrap();
+        ack.send(()).unwrap();
+        assert!(drain_inline_removals(
+            &mut barrier,
+            &events,
+            &mut names,
+            &mut fields,
+        ));
+
+        assert!(!names.acknowledge(&request_id, "removed", Err("late error".into())));
+        assert!(!fields.apply_picker(picker, "removed", GameField::Cover, "old.png".into()));
+        assert!(!names.has_error());
+        assert!(!fields.has_error());
+        assert_eq!(fields.view("removed"), (false, String::new()));
+        assert!(matches!(names.tick_any(true), InlineNameEvent::Save { id, .. } if id == "kept"));
+        assert!(matches!(fields.tick_any(true), Event::Save { id, .. } if id == "kept"));
+    }
+
+    #[test]
+    fn disconnected_close_barrier_preserves_errors_for_other_games() {
+        let (sender, events) = mpsc::channel();
+        let (ack, barrier) = mpsc::channel();
+        let mut barrier = Some(barrier);
+        let mut names = InlineNameAutosave::default();
+        let mut fields = InlineGameFieldAutosave::default();
+        assert!(names.edit("kept".into(), " ".into()).is_err());
+
+        sender.send(UiEvent::GameRemoved("removed".into())).unwrap();
+        drop(ack);
+        assert!(drain_inline_removals(
+            &mut barrier,
+            &events,
+            &mut names,
+            &mut fields,
+        ));
+        assert!(barrier.is_none());
+        assert!(names.has_error());
+    }
+}
+
+#[cfg(test)]
+mod artwork_session_tests {
+    use super::{
+        apply_artwork_candidates, artwork_event_is_current, cancel_artwork_preview,
+        invalidate_artwork,
+    };
+    use crate::infra::artwork::{Artwork, ArtworkKind};
+    use crate::ui::artwork_manual::Candidate;
+    use crate::ui::MainWindow;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, PlatformError, WindowAdapter};
+    use slint::{Model, VecModel};
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    struct TestPlatform(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn cancelling_preview_preserves_selectable_results() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(TestPlatform(window))).unwrap();
+        let ui = MainWindow::new().unwrap();
+        let candidate = Candidate {
+            index: 0,
+            artwork: Artwork {
+                kind: ArtworkKind::Grid,
+                url: "https://example.com/cover.png".into(),
+                score: 1,
+                width: 600,
+                height: 900,
+            },
+        };
+        let candidates = Rc::new(RefCell::new(Vec::new()));
+        apply_artwork_candidates(&ui, Ok(vec![candidate.clone()]), &candidates);
+        let mut row = ui.get_artwork_results().row_data(0).unwrap();
+        row.selected = true;
+        ui.set_artwork_results(Rc::new(VecModel::from(vec![row])).into());
+        ui.set_artwork_busy(true);
+        ui.set_artwork_preview_available(true);
+        let latest = Cell::new(42);
+        let preview = RefCell::new(Some(PathBuf::from("anterior.png")));
+
+        cancel_artwork_preview(Some(&ui), &latest, &preview);
+
+        assert_eq!(latest.get(), 0);
+        assert!(preview.borrow().is_none());
+        assert!(!ui.get_artwork_busy());
+        assert!(!ui.get_artwork_preview_available());
+        let row = ui.get_artwork_results().row_data(0).unwrap();
+        assert!(!row.selected);
+        let index = row.path.parse::<usize>().unwrap();
+        assert_eq!(candidates.borrow().get(index), Some(&candidate));
+        assert!(!artwork_event_is_current(
+            42,
+            latest.get(),
+            "artwork",
+            "a",
+            "a"
+        ));
+    }
+
+    #[test]
+    fn closing_and_reopening_rejects_old_events_and_clears_preview() {
+        let latest = Cell::new(7);
+        let candidates = RefCell::new(Vec::new());
+        let preview = RefCell::new(Some(PathBuf::from("anterior.png")));
+        assert!(artwork_event_is_current(
+            7,
+            latest.get(),
+            "artwork",
+            "a",
+            "a"
+        ));
+        invalidate_artwork(&latest, &candidates, &preview);
+        assert!(preview.borrow().is_none());
+        assert!(!artwork_event_is_current(
+            7,
+            latest.get(),
+            "artwork",
+            "b",
+            "b"
+        ));
+        latest.set(8);
+        assert!(!artwork_event_is_current(
+            7,
+            latest.get(),
+            "artwork",
+            "b",
+            "b"
+        ));
+        assert!(!artwork_event_is_current(
+            8,
+            latest.get(),
+            "artwork",
+            "a",
+            "b"
+        ));
+        assert!(!artwork_event_is_current(8, latest.get(), "", "b", "b"));
+        assert!(artwork_event_is_current(
+            8,
+            latest.get(),
+            "artwork",
+            "b",
+            "b"
+        ));
+    }
 }

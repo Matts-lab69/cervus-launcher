@@ -12,6 +12,22 @@ struct Entry {
     bytes: u64,
 }
 
+pub(super) fn is_session_name(name: &str) -> bool {
+    let Some(stem) = name
+        .strip_prefix("cervus-session-")
+        .and_then(|s| s.strip_suffix(".log"))
+    else {
+        return false;
+    };
+    let Some((id, index)) = stem.rsplit_once('-') else {
+        return false;
+    };
+    index.len() >= 6
+        && index.bytes().all(|byte| byte.is_ascii_digit())
+        && index.parse::<u32>().is_ok()
+        && uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+}
+
 pub(super) fn prune(directory: &Path, active: Option<&Path>) -> io::Result<()> {
     prune_with_limits(
         directory,
@@ -27,7 +43,7 @@ pub(super) fn clear_sessions(directory: &Path, active: &Path) -> io::Result<()> 
         let item = item?;
         let name = item.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !name.starts_with("cervus-session-") || !name.ends_with(".log") {
+        if !is_session_name(name) {
             continue;
         }
         let path = item.path();
@@ -50,7 +66,7 @@ fn prune_with_limits(
         let item = item?;
         let name = item.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !name.starts_with("cervus-session-") || !name.ends_with(".log") {
+        if !is_session_name(name) {
             continue;
         }
         let metadata = fs::symlink_metadata(item.path())?;
@@ -85,8 +101,12 @@ mod tests {
     #[test]
     fn size_retention_preserves_active_and_unrelated_files() {
         let dir = tempfile::tempdir().unwrap();
-        let old = dir.path().join("cervus-session-001.log");
-        let active = dir.path().join("cervus-session-002.log");
+        let old = dir
+            .path()
+            .join("cervus-session-00000000-0000-0000-0000-000000000001-000000.log");
+        let active = dir
+            .path()
+            .join("cervus-session-00000000-0000-0000-0000-000000000002-000000.log");
         let unrelated = dir.path().join("unrelated.log");
         fs::write(&old, b"123456").unwrap();
         fs::write(&active, b"123456").unwrap();
@@ -100,8 +120,12 @@ mod tests {
     #[test]
     fn age_retention_does_not_remove_active_file() {
         let dir = tempfile::tempdir().unwrap();
-        let old = dir.path().join("cervus-session-001.log");
-        let active = dir.path().join("cervus-session-002.log");
+        let old = dir
+            .path()
+            .join("cervus-session-00000000-0000-0000-0000-000000000001-000000.log");
+        let active = dir
+            .path()
+            .join("cervus-session-00000000-0000-0000-0000-000000000002-000000.log");
         fs::write(&old, b"old").unwrap();
         fs::write(&active, b"active").unwrap();
         let future = SystemTime::now() + MAX_AGE + Duration::from_secs(10);

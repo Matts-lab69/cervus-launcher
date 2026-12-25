@@ -1,6 +1,7 @@
 use crate::application::arguments::parse_arguments;
 use crate::domain::game::{normalized_path, Game, GameSource};
 use crate::domain::ids::GameId;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,6 +13,7 @@ pub struct GameForm {
     pub executable: String,
     pub install_dir: String,
     pub args: String,
+    pub environment: String,
     pub working_dir: String,
     pub cover: String,
     pub icon: String,
@@ -33,6 +35,12 @@ impl GameForm {
             executable: game.executable.to_string_lossy().into_owned(),
             install_dir: game.install_dir.to_string_lossy().into_owned(),
             args: crate::application::arguments::format_arguments(&game.args),
+            environment: game
+                .environment
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
             working_dir: game
                 .working_dir
                 .as_deref()
@@ -87,6 +95,28 @@ impl GameForm {
                 Vec::new()
             }
         };
+        let mut environment: BTreeMap<String, String> = BTreeMap::new();
+        for row in self.environment.lines() {
+            let Some((key, value)) = row.split_once('=') else {
+                reasons.push("Cada variable de entorno debe usar NOMBRE=valor".into());
+                continue;
+            };
+            let valid_name = (key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                || key.starts_with('_'))
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+            if !valid_name || value.contains('\0') {
+                reasons.push("Nombre o valor de variable de entorno no válido".into());
+            } else if environment
+                .keys()
+                .any(|known| known.eq_ignore_ascii_case(key))
+            {
+                reasons.push("No se permiten nombres de variable duplicados".into());
+            } else {
+                environment.insert(key.to_owned(), value.to_owned());
+            }
+        }
         if !reasons.is_empty() {
             return Err(FormValidationError { reasons });
         }
@@ -102,7 +132,11 @@ impl GameForm {
             name: name.to_owned(),
             install_dir,
             executable,
+            process_priority: existing
+                .map(|game| game.process_priority)
+                .unwrap_or_default(),
             args,
+            environment,
             working_dir,
             cover: optional_path(&self.cover),
             source: existing
@@ -252,5 +286,36 @@ mod tests {
             .validate(std::slice::from_ref(&game))
             .unwrap();
         assert!(edited.open_steam_before_launch);
+    }
+
+    #[test]
+    fn environment_names_are_validated_and_persist_through_form() {
+        let temp = tempdir().unwrap();
+        let exe = temp.path().join("game.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let mut form = valid_form(&exe);
+        form.environment = "GAME_HOME=C:\\Games\\X\nEMPTY=".into();
+        let game = form.validate(&[]).unwrap();
+        assert_eq!(game.environment.get("EMPTY").map(String::as_str), Some(""));
+        assert_eq!(
+            GameForm::from_game(&game)
+                .validate(std::slice::from_ref(&game))
+                .unwrap()
+                .environment,
+            game.environment
+        );
+        form.environment = "BAD-NAME=value".into();
+        assert!(form.validate(&[]).is_err());
+        form.environment = "Path=one\nPATH=two".into();
+        assert!(form.validate(&[]).is_err());
+    }
+
+    #[test]
+    fn missing_environment_deserializes_to_empty_for_old_library_records() {
+        let game = Game::new(GameId::random(), "Game", PathBuf::from("game.exe")).unwrap();
+        let mut value = toml::Value::try_from(game).unwrap();
+        value.as_table_mut().unwrap().remove("environment");
+        let restored: Game = value.try_into().unwrap();
+        assert!(restored.environment.is_empty());
     }
 }

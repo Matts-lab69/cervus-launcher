@@ -1,15 +1,20 @@
-//! OptiBep package discovery and validation. Copying is fail-closed until a
-//! handle-relative, no-follow backend is available on the target platform.
+//! OptiBep package discovery and validation. Mutations are unavailable without
+//! trusted journal provenance and a handle-relative, no-follow backend.
+//! Legacy journals are untrusted and must not authorize recovery or removal.
 
+#[cfg(test)]
 use sha2::Digest;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io;
+#[cfg(test)]
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_VARIANT_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_FILES_PER_VARIANT: usize = 10_000;
 pub const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 pub const MAX_DIRECTORY_DEPTH: usize = 64;
+#[cfg(test)]
 const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -22,6 +27,7 @@ pub enum ImportError {
     TooManyEntries,
     TooDeep,
     SecureCopyUnavailable,
+    UntrustedJournal,
     HashMismatch,
     GameRunning,
     InvalidDestination,
@@ -67,50 +73,38 @@ struct ScanLimits {
     entries: usize,
 }
 
-/// Import a local package after validating its manifest. Destination is an executable cache folder.
+/// Import is disabled until a secure transactional backend is available.
 pub fn import_folder(
-    source: &Path,
-    cache_root: &Path,
+    _source: &Path,
+    _cache_root: &Path,
 ) -> Result<Vec<(Variant, PathBuf)>, ImportError> {
-    if !cache_root.is_dir() {
-        return Err(ImportError::InvalidDestination);
-    }
-    let selected = selected_variants(source)?;
-    let entries = parse_manifest(include_str!("../../assets/optibep-manifest.json"))?;
-    let mut result = Vec::new();
-    for (variant, folder) in selected {
-        let files = collect_files(&folder)?;
-        validate_contents(variant, &files)?;
-        verify_manifest(&folder, variant, &files, &entries)?;
-        let expected = expected_hashes(variant, &entries)?;
-        let target = cache_root.join("OptiBep").join(variant_name(variant));
-        transactional_copy(&folder, &target, &files, &expected)?;
-        result.push((variant, target));
-    }
-    Ok(result)
+    Err(ImportError::SecureCopyUnavailable)
 }
 
-/// Install one bundled variant into a Unity game directory. Bundled data is read-only input;
-/// it is never downloaded or modified.
+/// No production release authorizes OptiBep installation.
 pub fn install_variant(
-    executable: &Path,
-    assets_root: &Path,
-    variant: Variant,
-    game_running: bool,
+    _executable: &Path,
+    _assets_root: &Path,
+    _variant: Variant,
+    _game_running: bool,
 ) -> Result<PathBuf, ImportError> {
-    let root = validate_unity_executable(executable)?;
-    if journal_present(&root.join(".optibep-install.json"))? {
-        return Err(ImportError::InvalidDestination);
-    }
-    install_with_manifest(
-        executable,
-        assets_root,
-        variant,
-        game_running,
-        include_str!("../../assets/optibep-manifest.json"),
-    )
+    Err(ImportError::SecureCopyUnavailable)
 }
 
+/// The legacy on-disk journal is never accepted as proof of file ownership.
+pub fn uninstall(_executable: &Path, _game_running: bool) -> Result<(), ImportError> {
+    Err(ImportError::UntrustedJournal)
+}
+
+/// Do not read or act on an untrusted journal, even for interrupted installs.
+pub fn recover_installation(
+    _executable: &Path,
+    _game_running: bool,
+) -> Result<RecoveryStatus, ImportError> {
+    Err(ImportError::UntrustedJournal)
+}
+
+#[cfg(test)]
 fn install_with_manifest(
     executable: &Path,
     assets_root: &Path,
@@ -119,7 +113,7 @@ fn install_with_manifest(
     manifest: &str,
 ) -> Result<PathBuf, ImportError> {
     let game_root = validate_unity_executable(executable)?;
-    if game_running || crate::infra::optibep_process::executable_is_running(executable)? {
+    if game_running {
         return Err(ImportError::GameRunning);
     }
     let source = assets_root.join(variant_name(variant));
@@ -136,15 +130,16 @@ fn install_with_manifest(
     Ok(target)
 }
 
-/// Remove only installed files whose current content still matches the installation journal.
-pub fn uninstall(executable: &Path, game_running: bool) -> Result<(), ImportError> {
+#[cfg(test)]
+fn legacy_uninstall(executable: &Path, game_running: bool) -> Result<(), ImportError> {
     let root = validate_unity_executable(executable)?;
-    if game_running || crate::infra::optibep_process::executable_is_running(executable)? {
+    if game_running {
         return Err(ImportError::GameRunning);
     }
     resume_uninstall(&root)
 }
 
+#[cfg(test)]
 fn resume_uninstall(root: &Path) -> Result<(), ImportError> {
     let journal = root.join(".optibep-install.json");
     let mut data = read_journal(&journal)?;
@@ -154,44 +149,13 @@ fn resume_uninstall(root: &Path) -> Result<(), ImportError> {
     ) {
         return Err(ImportError::InvalidDestination);
     }
-    for item in &data.files {
-        let path = checked_join(root, Path::new(&item.path))?;
-        check_safe_parents(root, &path)?;
-        let backup = checked_join(&root.join(".optibep-backup"), Path::new(&item.path))?;
-        check_backup_root(root)?;
-        check_safe_parents(&root.join(".optibep-backup"), &backup)?;
-        if backup.exists() {
-            let meta = fs::symlink_metadata(&backup)?;
-            if !meta.is_file() || meta.file_type().is_symlink() || is_reparse(&meta) {
-                return Err(ImportError::InvalidFolder);
-            }
-            if item.backup_sha256.as_deref() != Some(hash_file(&backup)?.as_str()) {
-                return Err(ImportError::ModifiedFile);
-            }
-        }
-        if path.exists() {
-            let metadata = fs::symlink_metadata(&path)?;
-            if !metadata.is_file() || metadata.file_type().is_symlink() || is_reparse(&metadata) {
-                return Err(ImportError::InvalidFolder);
-            }
-            let hash = hash_file(&path)?;
-            if hash != item.sha256 && item.backup_sha256.as_deref() != Some(hash.as_str()) {
-                return Err(ImportError::ModifiedFile);
-            }
-        }
-        if item.backup && !backup.exists() {
-            let original_is_restored =
-                path.is_file() && item.backup_sha256.as_deref() == Some(hash_file(&path)?.as_str());
-            if !original_is_restored {
-                return Err(ImportError::InvalidFolder);
-            }
-        }
-    }
+    preflight_recovery(root, &data.files)?;
     if data.phase == JournalPhase::Installed {
         data.phase = JournalPhase::Uninstalling;
         persist_journal(&journal, &data)?;
     }
     while let Some(item) = data.files.first().cloned() {
+        revalidate_recovery_file(root, &item)?;
         let path = checked_join(root, Path::new(&item.path))?;
         if item.backup
             && !checked_join(&root.join(".optibep-backup"), Path::new(&item.path))?.exists()
@@ -219,8 +183,6 @@ fn resume_uninstall(root: &Path) -> Result<(), ImportError> {
     Ok(())
 }
 
-/// Recover an interrupted install using its durable journal. The journal remains if recovery
-/// encounters a modified file or an I/O failure, so callers can retry after resolving it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryStatus {
     NoTransaction,
@@ -229,12 +191,13 @@ pub enum RecoveryStatus {
     Uninstalled,
 }
 
-pub fn recover_installation(
+#[cfg(test)]
+fn legacy_recover_installation(
     executable: &Path,
     game_running: bool,
 ) -> Result<RecoveryStatus, ImportError> {
     let root = validate_unity_executable(executable)?;
-    if game_running || crate::infra::optibep_process::executable_is_running(executable)? {
+    if game_running {
         return Err(ImportError::GameRunning);
     }
     let journal_path = root.join(".optibep-install.json");
@@ -255,12 +218,14 @@ pub fn recover_installation(
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum JournalPhase {
     Installing,
     Installed,
     Uninstalling,
 }
+#[cfg(test)]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Journal {
     phase: JournalPhase,
@@ -268,12 +233,14 @@ struct Journal {
     stage_files: Vec<StageFile>,
     files: Vec<JournalFile>,
 }
+#[cfg(test)]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct StageFile {
     path: String,
     sha256: String,
     owned: bool,
 }
+#[cfg(test)]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct JournalFile {
     path: String,
@@ -282,6 +249,7 @@ struct JournalFile {
     backup_sha256: Option<String>,
 }
 
+#[cfg(test)]
 fn variant_name(v: Variant) -> &'static str {
     match v {
         Variant::Mono32 => "mono-x86",
@@ -290,12 +258,14 @@ fn variant_name(v: Variant) -> &'static str {
         Variant::Il2Cpp64 => "il2cpp-x64",
     }
 }
+#[cfg(test)]
 fn collect_files(root: &Path) -> Result<Vec<PathBuf>, ImportError> {
     let mut files = Vec::new();
     inspect(root, root, 0, &mut files, &mut ScanLimits::default())?;
     files.sort();
     Ok(files)
 }
+#[cfg(test)]
 fn parse_manifest(text: &str) -> Result<Vec<(String, String)>, ImportError> {
     #[derive(serde::Deserialize)]
     struct Manifest {
@@ -334,9 +304,11 @@ fn parse_manifest(text: &str) -> Result<Vec<(String, String)>, ImportError> {
     }
     Ok(entries)
 }
+#[cfg(test)]
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
+#[cfg(test)]
 fn expected_hashes(
     variant: Variant,
     entries: &[(String, String)],
@@ -350,6 +322,7 @@ fn expected_hashes(
         })
         .collect())
 }
+#[cfg(test)]
 fn verify_manifest(
     root: &Path,
     variant: Variant,
@@ -384,6 +357,7 @@ fn verify_manifest(
     }
     Ok(())
 }
+#[cfg(test)]
 fn hash_file(path: &Path) -> Result<String, ImportError> {
     let mut f = fs::File::open(path)?;
     let mut h = sha2::Sha256::new();
@@ -397,6 +371,7 @@ fn hash_file(path: &Path) -> Result<String, ImportError> {
     }
     Ok(format!("{:x}", sha2::Digest::finalize(h)))
 }
+#[cfg(test)]
 fn checked_join(root: &Path, relative: &Path) -> Result<PathBuf, ImportError> {
     if relative.as_os_str().is_empty()
         || relative
@@ -407,6 +382,7 @@ fn checked_join(root: &Path, relative: &Path) -> Result<PathBuf, ImportError> {
     }
     Ok(root.join(relative))
 }
+#[cfg(test)]
 fn validate_unity_executable(executable: &Path) -> Result<PathBuf, ImportError> {
     let meta = fs::symlink_metadata(executable)?;
     if !meta.is_file()
@@ -431,6 +407,7 @@ fn validate_unity_executable(executable: &Path) -> Result<PathBuf, ImportError> 
     }
     Ok(canonical)
 }
+#[cfg(test)]
 fn check_safe_parents(root: &Path, path: &Path) -> Result<(), ImportError> {
     let relative = path
         .strip_prefix(root)
@@ -450,6 +427,7 @@ fn check_safe_parents(root: &Path, path: &Path) -> Result<(), ImportError> {
     }
     Ok(())
 }
+#[cfg(test)]
 fn check_backup_root(root: &Path) -> Result<(), ImportError> {
     let path = root.join(".optibep-backup");
     if let Ok(meta) = fs::symlink_metadata(path) {
@@ -459,6 +437,7 @@ fn check_backup_root(root: &Path) -> Result<(), ImportError> {
     }
     Ok(())
 }
+#[cfg(test)]
 fn transactional_copy(
     source: &Path,
     target: &Path,
@@ -581,13 +560,84 @@ fn transactional_copy(
     }
     Ok(())
 }
+#[cfg(test)]
+fn existing_file_hash(path: &Path) -> Result<Option<String>, ImportError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() || is_reparse(&metadata) {
+        return Err(ImportError::InvalidFolder);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(ImportError::InvalidFolder);
+        }
+    }
+    hash_file(path).map(Some)
+}
+
+// These are test-only path checks, not a production answer to concurrent path replacement.
+#[cfg(test)]
+fn revalidate_recovery_file(root: &Path, item: &JournalFile) -> Result<(), ImportError> {
+    let relative = Path::new(&item.path);
+    let destination = checked_join(root, relative)?;
+    check_safe_parents(root, &destination)?;
+    check_backup_root(root)?;
+    let backup_root = root.join(".optibep-backup");
+    let backup = checked_join(&backup_root, relative)?;
+    check_safe_parents(&backup_root, &backup)?;
+    let current = existing_file_hash(&destination)?;
+    let saved = existing_file_hash(&backup)?;
+    let recorded_backup = item.backup_sha256.as_deref();
+    if current
+        .as_deref()
+        .is_some_and(|hash| hash != item.sha256 && Some(hash) != recorded_backup)
+        || saved
+            .as_deref()
+            .is_some_and(|hash| Some(hash) != recorded_backup)
+    {
+        return Err(ImportError::ModifiedFile);
+    }
+    if item.backup && saved.is_none() && current.as_deref() != recorded_backup {
+        return Err(ImportError::InvalidFolder);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn preflight_recovery(root: &Path, files: &[JournalFile]) -> Result<(), ImportError> {
+    let mut seen = std::collections::HashSet::new();
+    for item in files {
+        let path = item.path.replace('\\', "/").to_ascii_lowercase();
+        if !seen.insert(path)
+            || !valid_sha256(&item.sha256)
+            || item.backup != item.backup_sha256.is_some()
+            || item
+                .backup_sha256
+                .as_deref()
+                .is_some_and(|hash| !valid_sha256(hash))
+        {
+            return Err(ImportError::InvalidFolder);
+        }
+        revalidate_recovery_file(root, item)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn recover_install(root: &Path) -> Result<(), ImportError> {
     let journal_path = root.join(".optibep-install.json");
     let journal = read_journal(&journal_path)?;
     if journal.phase != JournalPhase::Installing {
         return Err(ImportError::InvalidDestination);
     }
+    preflight_recovery(root, &journal.files)?;
     for item in journal.files.iter().rev() {
+        revalidate_recovery_file(root, item)?;
         let rel = Path::new(&item.path);
         let dst = checked_join(root, rel)?;
         check_safe_parents(root, &dst)?;
@@ -650,6 +700,7 @@ fn recover_install(root: &Path) -> Result<(), ImportError> {
     fs::remove_file(journal_path)?;
     Ok(())
 }
+#[cfg(test)]
 fn journal_present(path: &Path) -> Result<bool, ImportError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -657,6 +708,7 @@ fn journal_present(path: &Path) -> Result<bool, ImportError> {
         Err(error) => Err(ImportError::Io(error)),
     }
 }
+#[cfg(test)]
 fn read_journal(path: &Path) -> Result<Journal, ImportError> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file()
@@ -672,6 +724,7 @@ fn read_journal(path: &Path) -> Result<Journal, ImportError> {
     }
     serde_json::from_slice(&bytes).map_err(|_| ImportError::InvalidFolder)
 }
+#[cfg(test)]
 fn remove_owned_stage(stage: &Path, files: &[StageFile]) -> Result<(), ImportError> {
     let meta = fs::symlink_metadata(stage)?;
     if !meta.is_dir() || meta.file_type().is_symlink() || is_reparse(&meta) {
@@ -707,6 +760,7 @@ fn remove_owned_stage(stage: &Path, files: &[StageFile]) -> Result<(), ImportErr
     fs::remove_dir(stage)?;
     Ok(())
 }
+#[cfg(test)]
 fn collect_stage_entries(
     root: &Path,
     directory: &Path,
@@ -734,6 +788,7 @@ fn collect_stage_entries(
     }
     Ok(())
 }
+#[cfg(test)]
 fn persist_journal(path: &Path, journal: &Journal) -> Result<(), ImportError> {
     let temp = path.with_file_name(format!(".optibep-journal-{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec(journal).map_err(|_| ImportError::InvalidFolder)?;
@@ -919,7 +974,7 @@ mod tests {
         fs::write(root.join("doorstop_config.ini"), b"original").unwrap();
         install_with_manifest(&exe, &assets, Variant::Mono32, false, &manifest).unwrap();
         assert_eq!(fs::read(root.join("winhttp.dll")).unwrap(), b"new dll");
-        uninstall(&exe, false).unwrap();
+        legacy_uninstall(&exe, false).unwrap();
         assert_eq!(
             fs::read(root.join("doorstop_config.ini")).unwrap(),
             b"original"
@@ -982,7 +1037,7 @@ mod tests {
         };
         persist_journal(&root.join(".optibep-install.json"), &journal).unwrap();
         assert!(install_with_manifest(&exe, &assets, Variant::Mono32, false, &manifest).is_err());
-        recover_installation(&exe, false).unwrap();
+        legacy_recover_installation(&exe, false).unwrap();
         assert_eq!(fs::read(root.join(rel)).unwrap(), b"original");
         assert!(!root.join(".optibep-install.json").exists());
     }
@@ -1012,7 +1067,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recover_installation(&exe, false).unwrap(),
+            legacy_recover_installation(&exe, false).unwrap(),
             RecoveryStatus::RolledBack
         );
         assert_eq!(fs::read(root.join(rel)).unwrap(), b"original");
@@ -1024,7 +1079,7 @@ mod tests {
         let (exe, assets, manifest) = install_fixture(temp.path());
         install_with_manifest(&exe, &assets, Variant::Mono32, false, &manifest).unwrap();
         assert_eq!(
-            recover_installation(&exe, false).unwrap(),
+            legacy_recover_installation(&exe, false).unwrap(),
             RecoveryStatus::Installed
         );
         assert!(exe.parent().unwrap().join("winhttp.dll").exists());
@@ -1039,7 +1094,7 @@ mod tests {
         install_with_manifest(&exe, &assets, Variant::Mono32, false, &manifest).unwrap();
         fs::remove_file(root.join(".optibep-backup/doorstop_config.ini")).unwrap();
         assert!(matches!(
-            uninstall(&exe, false),
+            legacy_uninstall(&exe, false),
             Err(ImportError::InvalidFolder)
         ));
         assert_eq!(
@@ -1047,6 +1102,35 @@ mod tests {
             b"config"
         );
         assert!(root.join(".optibep-install.json").exists());
+    }
+
+    #[test]
+    fn rollback_refuses_tampered_backup_before_removing_any_installed_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (exe, assets, manifest) = install_fixture(temp.path());
+        let root = exe.parent().unwrap();
+        fs::write(root.join("doorstop_config.ini"), b"original").unwrap();
+        install_with_manifest(&exe, &assets, Variant::Mono32, false, &manifest).unwrap();
+        let journal_path = root.join(".optibep-install.json");
+        let mut journal = read_journal(&journal_path).unwrap();
+        journal.phase = JournalPhase::Installing;
+        persist_journal(&journal_path, &journal).unwrap();
+        let backup = root.join(".optibep-backup/doorstop_config.ini");
+        fs::write(&backup, b"tampered").unwrap();
+        let before: Vec<_> = journal
+            .files
+            .iter()
+            .map(|entry| fs::read(root.join(&entry.path)).unwrap())
+            .collect();
+        assert!(matches!(
+            legacy_recover_installation(&exe, false),
+            Err(ImportError::ModifiedFile)
+        ));
+        for (entry, expected) in journal.files.iter().zip(before) {
+            assert_eq!(fs::read(root.join(&entry.path)).unwrap(), expected);
+        }
+        assert!(journal_path.exists());
+        assert_eq!(fs::read(backup).unwrap(), b"tampered");
     }
 
     #[test]
@@ -1069,7 +1153,7 @@ mod tests {
         };
         persist_journal(&root.join(".optibep-install.json"), &journal).unwrap();
         assert!(matches!(
-            recover_installation(&exe, false),
+            legacy_recover_installation(&exe, false),
             Err(ImportError::InvalidFolder)
         ));
         assert_eq!(
@@ -1123,7 +1207,7 @@ mod tests {
         persist_journal(&journal_path, &journal).unwrap();
         fs::remove_file(root.join(&item_path)).unwrap();
         assert_eq!(
-            recover_installation(&exe, false).unwrap(),
+            legacy_recover_installation(&exe, false).unwrap(),
             RecoveryStatus::Uninstalled
         );
         assert_eq!(
@@ -1200,7 +1284,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            recover_installation(&exe, false).unwrap(),
+            legacy_recover_installation(&exe, false).unwrap(),
             RecoveryStatus::RolledBack
         );
         assert!(!stage.exists());
@@ -1230,7 +1314,7 @@ mod tests {
             files: Vec::new(),
         };
         persist_journal(&root.join(".optibep-install.json"), &journal).unwrap();
-        assert!(recover_installation(&exe, false).is_err());
+        assert!(legacy_recover_installation(&exe, false).is_err());
         assert_eq!(
             fs::read(stage.join("user-added.txt")).unwrap(),
             b"user data"
@@ -1279,7 +1363,7 @@ mod tests {
         .unwrap();
         symlink(&external, root.join(".optibep-install.json")).unwrap();
         assert!(matches!(
-            recover_installation(&exe, false),
+            legacy_recover_installation(&exe, false),
             Err(ImportError::InvalidFolder)
         ));
         assert_eq!(
@@ -1316,8 +1400,30 @@ mod tests {
         for variant in all_variants() {
             fixture(&source, variant);
         }
-        assert!(import_folder(&source, &cache).is_err());
+        assert!(matches!(
+            import_folder(&source, &cache),
+            Err(ImportError::SecureCopyUnavailable)
+        ));
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn disabled_import_preserves_legacy_journal_and_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let journal = root.join(".optibep-install.json");
+        let data = root.join("user-data");
+        fs::write(&journal, br#"{"phase":"Uninstalling","files":[]}"#).unwrap();
+        fs::write(&data, b"preserve").unwrap();
+        assert!(matches!(
+            import_folder(root, root),
+            Err(ImportError::SecureCopyUnavailable)
+        ));
+        assert_eq!(
+            fs::read(&journal).unwrap(),
+            br#"{"phase":"Uninstalling","files":[]}"#
+        );
+        assert_eq!(fs::read(&data).unwrap(), b"preserve");
     }
 
     #[test]

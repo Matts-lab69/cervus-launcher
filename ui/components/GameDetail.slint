@@ -1,14 +1,199 @@
-import { VerticalBox, HorizontalBox } from "std-widgets.slint";
+import { VerticalBox, HorizontalBox, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { StyledButton } from "StyledButton.slint";
 import { Texts } from "../texts.slint";
 import { IconButton } from "IconButton.slint";
+import { Icon } from "../icons.slint";
+import { FloatingLabel } from "FloatingLabel.slint";
 import { StyledSelector } from "StyledSelector.slint";
-import { OptiBepPanel } from "OptiBepPanel.slint";
-import { UnrealOptimizerPanel } from "UnrealOptimizerPanel.slint";
+import { StyledSwitch } from "StyledSwitch.slint";
+import { TheTextInput as TextInput, TheNotesInput as NotesEditor } from "TextInput.slint";
+
+component SettingsSection inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <color> section-background: Theme.surface-raised;
+    in property <color> title-color: Theme.text;
+    border-radius: Theme.radius-token;
+    border-width: Theme.border-width;
+    border-color: Theme.accent-outline;
+    background: root.section-background;
+
+    VerticalBox {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+        horizontal-stretch: 1;
+        Text { text: root.title; color: root.title-color; font-size: 1rem * Theme.text-115; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
+        if root.description != "": Text { text: root.description; color: Theme.secondary; horizontal-alignment: center; wrap: word-wrap; }
+        @children
+    }
+}
+
+component OptimizationNote inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <length> note-width;
+    width: root.note-width;
+    // Measure wrapped text at the viewport width before computing scroll height.
+    preferred-height: heading.preferred-height + copy.preferred-height + 2 * Theme.space-3 + Theme.space-2;
+    min-height: self.preferred-height;
+    background: Theme.surface-raised;
+    border-radius: Theme.radius-token;
+    border-width: Theme.border-width;
+    border-color: Theme.accent-outline;
+
+    heading := Text {
+        x: Theme.space-3; y: Theme.space-3;
+        width: max(0px, root.note-width - 2 * Theme.space-3);
+        text: root.title; color: Theme.text; font-weight: 700;
+        horizontal-alignment: center; wrap: word-wrap;
+        accessible-role: text; accessible-label: self.text;
+    }
+    copy := Text {
+        x: heading.x; y: heading.y + heading.height + Theme.space-2;
+        width: heading.width;
+        text: root.description; color: Theme.secondary;
+        horizontal-alignment: center; wrap: word-wrap;
+        accessible-role: text; accessible-label: self.text;
+    }
+}
+
+component SettingsValueRow inherits VerticalBox {
+    in property <string> title;
+    in property <string> value;
+    in property <bool> elide-value: false;
+    padding: 0px;
+    spacing: Theme.space-1;
+    Text { text: root.title; color: Theme.secondary; wrap: word-wrap; }
+    if !root.elide-value: Text { text: root.value; color: Theme.text; wrap: word-wrap; }
+    if root.elide-value: Text { text: root.value; color: Theme.text; overflow: elide; Tooltip { text: @markdown("\{root.value}"); } }
+}
+
+component DetailActionButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-name;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    border-radius: Theme.radius-token;
+    border-width: 1px;
+    border-color: Theme.accent-outline;
+    background: Theme.button;
+    height: 64px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    VerticalBox {
+        padding: 6px; spacing: Theme.space-1;
+        Rectangle { height: 20px; background: transparent; Icon { name: root.icon-name; size: 20px; icon-color: Theme.button-text; x: (parent.width - self.width) / 2; } }
+        Text { text: root.label; color: Theme.button-text; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    focus := FocusScope {
+        width: parent.width; height: parent.height;
+        key-pressed(event) => { if root.enabled && (event.text == Key.Return || event.text == Key.Space) { root.clicked(); accept } else { reject } }
+    }
+    TouchArea { width: parent.width; height: parent.height; clicked => { if root.enabled { focus.focus(); root.clicked(); } } }
+}
+
+component ShortcutControl inherits VerticalBox {
+    in property <string> game-id;
+    in property <string> label;
+    in property <string> description;
+    in property <bool> checked;
+    in property <bool> available: true;
+    callback changed(bool);
+    property <bool> confirming: false;
+    changed game-id => { root.confirming = false; }
+    spacing: Theme.space-1;
+    opacity: root.available ? 1 : 0.55;
+    StyledSwitch { label: root.label; checked: root.checked; enabled: root.available; toggled => {
+        if root.checked { root.confirming = true; }
+        else { root.changed(true); }
+    } }
+    Text { text: root.description; color: Theme.secondary; wrap: word-wrap; }
+    if root.confirming: Text { text: "¿Quitar este acceso directo?"; color: Theme.warning; wrap: word-wrap; }
+    if root.confirming: HorizontalBox {
+        padding: 0px; spacing: Theme.space-2;
+        StyledButton { text: "Cancelar"; horizontal-stretch: 1; clicked => { root.confirming = false; } }
+        StyledButton { text: "Quitar"; accessible-label: "Confirmar quitar acceso directo"; destructive: true; horizontal-stretch: 1; clicked => { root.confirming = false; root.changed(false); } }
+    }
+}
+
+component SettingsTab inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <string> icon-name;
+    in property <bool> selected;
+    callback activate();
+    callback navigate(int);
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: 56px;
+    accessible-description: root.label;
+    focus-on-click: true;
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.accent-indicator(Theme.accent, Theme.surface);
+        VerticalBox {
+            width: parent.width; height: parent.height; padding: 2px; spacing: 1px;
+            Icon { width: 18px; height: 18px; name: root.icon-name; size: 18px; icon-color: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : Theme.button-text; }
+            Text { text: root.label; color: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : Theme.button-text; font-size: 0.68rem; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+        }
+        area := TouchArea { clicked => { root.activate(); root.focus(); } }
+    }
+    Rectangle {
+        x: (parent.width - 24px) / 2;
+        y: parent.height - 3px;
+        width: 24px;
+        height: 2px;
+        background: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : transparent;
+    }
+    FloatingLabel {
+        text: root.label;
+        owner: "settings-" + root.icon-name;
+        active: root.has-focus || area.has-hover;
+        hovered: area.has-hover;
+        above: true;
+        anchor-x: root.absolute-position.x;
+        anchor-y: root.absolute-position.y;
+        anchor-width: root.width;
+        anchor-height: root.height;
+    }
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == Key.Space { root.focus(); root.activate(); accept }
+        else if event.text == Key.LeftArrow { root.focus(); root.navigate(-1); accept }
+        else if event.text == Key.RightArrow { root.focus(); root.navigate(1); accept }
+        else { reject }
+    }
+}
 
 export component GameDetail inherits VerticalBox {
+    in property <string> game-id;
+    property <bool> confirm-shortcuts: false;
+    property <string> shortcut-confirmation-owner: "";
+    property <bool> confirm-statistics-reset: false;
+    property <string> statistics-reset-owner: "";
+    property <bool> error-expanded: false;
+    changed game-id => { root.confirm-shortcuts = false; root.shortcut-confirmation-owner = ""; root.confirm-statistics-reset = false; root.statistics-reset-owner = ""; root.error-expanded = false; root.name-draft = root.name; root.name-edit-error = ""; root.name-dirty = false; root.arguments-draft = root.arguments; root.working-directory-draft = root.working-directory; root.environment-draft = root.environment; root.notes-draft = root.notes; }
+    changed selected-category => { root.confirm-shortcuts = false; root.shortcut-confirmation-owner = ""; root.confirm-statistics-reset = false; root.statistics-reset-owner = ""; }
+    changed settings-open => { root.confirm-shortcuts = false; root.shortcut-confirmation-owner = ""; root.confirm-statistics-reset = false; root.statistics-reset-owner = ""; }
     in property <string> name;
+    in property <string> executable-path;
+    in property <string> install-path;
+    in property <string> notes;
+    in property <bool> open-steam-before-launch;
+    property <string> notes-draft: root.notes;
+    in property <bool> show-header: true;
+    in property <bool> tutorial-highlight: false;
     in property <string> initial;
     in property <image> cover;
     property <bool> has-cover: root.cover.width > 0 && root.cover.height > 0;
@@ -21,118 +206,356 @@ export component GameDetail inherits VerticalBox {
     in property <bool> missing;
     in property <bool> running;
     in property <bool> favorite;
-    in property <bool> optibep-enabled: false;
-    in property <bool> optibep-can-install: false;
-    in property <bool> optibep-installed: false;
-    in property <bool> optibep-busy: false;
-    in property <string> optibep-suggestion: "";
-    in-out property <int> optibep-variant: 0;
-    in property <string> unreal-status: "Experimental · no aplicado";
-    in property <bool> unreal-busy: false;
-    in property <bool> unreal-anticheat-active: false;
-    in property <bool> show-optibep: true;
-    in property <bool> show-unreal: true;
+    in property <string> arguments;
+    in property <string> working-directory;
+    in property <string> environment;
+    in property <int> process-priority-index: 0;
+    in property <bool> process-priority-enabled: false;
+    in property <string> cover-path: "";
+    in property <string> icon-path: "";
+    in property <bool> desktop-shortcut: false;
+    in property <bool> start-menu-shortcut: false;
+    in property <bool> shortcuts-known: false;
+    in property <bool> is-windows: false;
+    in property <image> icon-preview;
+    in property <bool> inline-field-pending: false;
+    in-out property <string> inline-field-error: "";
+    in property <string> inline-arguments-error: "";
+    in property <string> inline-working-directory-error: "";
+    in property <string> inline-cover-error: "";
+    in property <string> inline-icon-error: "";
+    in property <string> inline-environment-error: "";
+    in property <string> inline-priority-error: "";
+    in property <string> inline-executable-error: "";
+    in property <string> inline-install-directory-error: "";
+    in property <string> inline-notes-error: "";
+    in property <string> inline-steam-error: "";
+    property <string> arguments-draft: root.arguments;
+    property <string> working-directory-draft: root.working-directory;
+    property <string> environment-draft: root.environment;
+    in-out property <string> name-draft: root.name;
+    in-out property <string> name-edit-error: "";
+    in property <bool> inline-save-pending: false;
+    in property <string> inline-save-error: "";
+    in property <bool> inline-save-closing: false;
+    property <bool> name-dirty: false;
+    in property <bool> save-pending: false;
+    in property <bool> save-error: false;
+    in property <string> optimization-reason;
     in-out property <int> search-store-index: 0;
     in-out property <int> selected-category: 0;
     in-out property <bool> settings-open: false;
     callback action(string);
     callback search-store-changed(int);
-    callback optibep-action(string, int);
-    callback optibep-variant-changed(int);
-    callback unreal-action(string, int, bool, bool);
     callback close-requested();
-    padding: 16px; spacing: 8px; alignment: start;
-    HorizontalBox {
-        height: 40px; padding: 0px; spacing: 8px;
-        IconButton { icon-name: "back"; accessible-name: Texts.back; clicked => { root.close-requested(); } }
-        Text { text: root.name; color: Theme.text; font-size: 1.5rem; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; overflow: elide; Tooltip { text: @markdown("\{root.name}"); } }
+    callback name-edited(string, string);
+    callback name-retry(string, string);
+    callback game-field-retry(string, int);
+    callback game-field-edited(string, int, string);
+    callback shortcut-changed(string, bool);
+    changed name => {
+        if root.name == root.name-draft { root.name-dirty = false; }
+        else if !root.name-dirty { root.name-draft = root.name; }
+    }
+    padding: root.settings-open ? 8px : 16px; spacing: root.settings-open ? 4px : 8px; alignment: root.settings-open ? stretch : start;
+    if root.show-header: HorizontalBox {
+        height: 48px; padding: 0px; spacing: Theme.space-2;
+         IconButton { icon-name: "back"; accessible-name: "Volver al detalle"; clicked => { root.settings-open = false; } }
+          Rectangle { y: (parent.height - self.height) / 2; width: 36px; height: 36px; border-radius: Theme.radius-token; background: Theme.surface-raised; clip: true;
+            if root.icon-preview.width > 0 && root.icon-preview.height > 0: Image { width: parent.width; height: parent.height; source: root.icon-preview; image-fit: contain; }
+            if root.icon-preview.width == 0 || root.icon-preview.height == 0: Text { text: root.initial; color: Theme.text; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; }
+        }
+         Text { text: root.name; color: Theme.text; font-size: 1rem * Theme.text-150; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; Tooltip { text: @markdown("\{root.name}"); } }
+        IconButton { icon-name: root.favorite ? "star-filled" : "star"; accessible-name: root.favorite ? "Quitar de favoritos" : "Añadir a favoritos"; clicked => { root.action("favorite"); } }
         IconButton { icon-name: "close"; accessible-name: Texts.dismiss; clicked => { root.close-requested(); } }
     }
-    if !root.settings-open: HorizontalBox {
-        padding: 0px; alignment: center;
-        Rectangle {
-        width: min(parent.width, 176px); height: min(parent.width, 176px) * 1.5;
-        background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-card; clip: true;
+    if !root.settings-open: cover-frame := Rectangle {
+        height: 220px; horizontal-stretch: 1;
+        background: @linear-gradient(135deg, Theme.surface, root.tint.mix(Theme.surface, 0.18)); border-radius: Theme.radius-token; clip: true;
         if root.has-cover: Image { width: parent.width; height: parent.height; source: root.cover; image-fit: contain; }
-        if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 2.5rem; horizontal-alignment: center; vertical-alignment: center; }
-        }
-    }
-    if !root.settings-open: VerticalBox {
-        padding: 0px; spacing: 4px; alignment: start; vertical-stretch: 0;
-        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.source; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.source; color: Theme.text; horizontal-alignment: right; } }
-        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.playtime; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.playtime; color: Theme.text; horizontal-alignment: right; } }
-        HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.last-played-label; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.last-played; color: Theme.text; horizontal-alignment: right; } }
-        if root.size != "": HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.install-size; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.size; color: Theme.text; horizontal-alignment: right; } }
+        if !root.has-cover: Text { width: parent.width; height: parent.height; text: root.initial; color: Theme.text; font-size: 1rem * Theme.text-250; horizontal-alignment: center; vertical-alignment: center; }
     }
     if root.missing: Text { text: Texts.file-missing; color: Theme.warning; wrap: word-wrap; }
-    if root.error != "": Text { text: root.error; color: Theme.error; wrap: word-wrap; }
-    if !root.settings-open: StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 52px; min-height: 52px; max-height: 52px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
+    if root.error != "": HorizontalBox {
+        height: 48px; padding: 0px; spacing: Theme.space-2;
+        Text { text: root.error; color: Theme.error; horizontal-stretch: 1; wrap: word-wrap; overflow: elide; Tooltip { text: @markdown("\{root.error}"); } }
+        StyledButton { text: root.error-expanded ? "Ocultar" : "Ver error"; accessible-label: root.error-expanded ? "Ocultar error completo" : "Ver error completo"; clicked => { root.error-expanded = !root.error-expanded; } }
+    }
+    if root.error != "" && root.error-expanded: error-scroll := ScrollView {
+        height: 120px;
+        content-width: max(0px, self.visible-width - 12px);
+        content-height: max(self.visible-height, error-copy.preferred-height);
+        error-copy := Text { width: max(0px, error-scroll.visible-width - 12px); height: error-scroll.content-height; text: root.error; accessible-role: text; accessible-label: self.text; color: Theme.error; wrap: word-wrap; }
+    }
+    if !root.settings-open: StyledButton { text: root.running ? Texts.stop : Texts.play; accent: true; enabled: root.running || !root.missing; preferred-height: 56px; min-height: 56px; max-height: 56px; horizontal-stretch: 1; clicked => { root.action(root.running ? "stop" : "play"); } }
+    if !root.settings-open: Text { text: Texts.playtime + ": " + root.playtime; color: Theme.secondary; horizontal-alignment: center; }
+    if !root.settings-open: SettingsSection {
+        title: "Información de instalación"; description: ""; horizontal-stretch: 1;
+        if root.size != "": SettingsValueRow { title: Texts.install-size; value: root.size; }
+        SettingsValueRow { title: "Ruta"; value: root.install-path == "" ? "No disponible" : root.install-path; elide-value: true; }
+        SettingsValueRow { title: Texts.last-played-label; value: root.last-played; }
+        SettingsValueRow { title: Texts.source; value: root.source; }
+    }
+    if !root.settings-open && root.missing: Text { text: "No se puede iniciar: falta el archivo ejecutable del juego."; color: Theme.warning; wrap: word-wrap; }
     if root.running: Text { text: Texts.running; color: Theme.success; }
-    if !root.settings-open: StyledButton { text: "Ajustes del juego"; horizontal-stretch: 1; clicked => { root.settings-open = true; } }
-    if root.settings-open: HorizontalBox {
-        width: max(0px, root.width - 32px);
-        padding: 0px; spacing: 8px; vertical-stretch: 1; horizontal-stretch: 1;
+    if !root.settings-open: SettingsSection {
+        title: "Acciones"; description: ""; horizontal-stretch: 1;
         VerticalBox {
-            width: min(112px, parent.width * 0.32); padding: 0px; spacing: 4px; alignment: start;
-            StyledButton { text: "General"; selected: root.selected-category == 0; horizontal-stretch: 1; clicked => { root.selected-category = 0; } }
-            StyledButton { text: "Optimización"; selected: root.selected-category == 1; horizontal-stretch: 1; clicked => { root.selected-category = 1; } }
-            StyledButton { text: "Arte"; selected: root.selected-category == 2; horizontal-stretch: 1; clicked => { root.selected-category = 2; } }
-            StyledButton { text: "Accesos"; selected: root.selected-category == 3; horizontal-stretch: 1; clicked => { root.selected-category = 3; } }
-            StyledButton { text: "Estadísticas"; selected: root.selected-category == 4; horizontal-stretch: 1; clicked => { root.selected-category = 4; } }
-            StyledButton { text: "Archivos"; selected: root.selected-category == 5; horizontal-stretch: 1; clicked => { root.selected-category = 5; } }
+            padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+             HorizontalBox {
+                 padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                 DetailActionButton { label: "Ajustes"; icon-name: "settings"; clicked => { root.settings-open = true; } }
+                 DetailActionButton { label: "Registros"; icon-name: "list"; clicked => { root.action("logs"); } }
+            }
+            HorizontalBox {
+                padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                DetailActionButton { label: "Carpeta"; icon-name: "folder"; enabled: root.install-path != ""; clicked => { root.action("open-game-folder"); } }
+                DetailActionButton { label: "Quitar"; icon-name: "trash"; enabled: !root.running; clicked => { root.action("remove"); } }
+            }
         }
+    }
+    if !root.settings-open: SettingsSection {
+        title: "Accesos directos"; description: "Crea o elimina accesos para este juego."; horizontal-stretch: 1;
+        if !root.is-windows: Text { text: "Disponible solo en Windows"; color: Theme.text-muted; wrap: word-wrap; }
+        if root.is-windows && !root.shortcuts-known: Text { text: "Estado de accesos directos no disponible; controles desactivados."; color: Theme.text-muted; wrap: word-wrap; }
+        ShortcutControl { game-id: root.game-id; label: "Menú de inicio"; description: "Acceso directo en el Menú de inicio de Windows."; checked: root.start-menu-shortcut; available: root.is-windows && root.shortcuts-known; changed(value) => { root.shortcut-changed("start-menu", value); } }
+        ShortcutControl { game-id: root.game-id; label: "Escritorio"; description: "Acceso directo en el Escritorio de Windows."; checked: root.desktop-shortcut; available: root.is-windows && root.shortcuts-known; changed(value) => { root.shortcut-changed("desktop", value); } }
+    }
+    if root.settings-open: HorizontalBox {
+        padding: 0px; spacing: Theme.space-2; vertical-stretch: 1; horizontal-stretch: 1;
         VerticalBox {
-            horizontal-stretch: 1; vertical-stretch: 1; min-width: 200px;
-            VerticalBox {
-                padding: 0px; spacing: 8px; alignment: start; horizontal-stretch: 1;
-                StyledButton { text: "Cerrar ajustes"; horizontal-stretch: 1; clicked => { root.settings-open = false; } }
+            horizontal-stretch: 1; vertical-stretch: 1; min-width: 0px;
+                    padding: 0px; spacing: Theme.space-2; alignment: stretch;
+                settings-scroll := ScrollView {
+                    property <int> active-category: root.selected-category;
+                    changed active-category => { self.content-y = 0px; }
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    content-width: max(0px, self.visible-width - 12px);
+                    content-height: max(self.visible-height, section-content.preferred-height + 84px);
+                    section-content := VerticalBox {
+                        x: 6px;
+                        width: max(0px, settings-scroll.visible-width - 12px);
+                        height: settings-scroll.content-height;
+                        padding: 0px; padding-bottom: 24px; spacing: Theme.space-2; alignment: start;
                 if root.selected-category == 0: VerticalBox {
-                    padding: 0px; spacing: 8px; horizontal-stretch: 1;
-                    HorizontalBox { padding: 0px; spacing: 8px;
-                        IconButton { icon-name: root.favorite ? "star-filled" : "star"; checkable: true; accessible-name: root.favorite ? Texts.unfavorite : Texts.favorite; selected: root.favorite; clicked => { root.action("favorite"); } }
-                        IconButton { icon-name: "edit"; accessible-name: Texts.edit; clicked => { root.action("edit"); } }
+                    padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                    SettingsSection {
+                        title: "Vista";
+                        description: "";
+                        horizontal-stretch: 1;
+                            Text { text: "Nombre"; color: Theme.secondary; }
+                         TextInput {
+                                text <=> root.name-draft;
+                                enabled: !root.inline-save-closing;
+                                accessible-name: "Nombre del juego";
+                                placeholder-text: "Escribe un nombre";
+                                invalid: root.name-edit-error != "" || (self.input-has-focus && root.name-draft == "");
+                                edited => { root.name-dirty = true; root.name-edit-error = root.name-draft == "" ? "El nombre no puede estar vacío." : ""; root.name-edited(root.game-id, root.name-draft); }
+                            }
+                            if root.name-edit-error != "" || root.inline-save-error != "": Text { text: root.name-edit-error != "" ? root.name-edit-error : root.inline-save-error; color: Theme.error; wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            if root.inline-save-error != "" && root.inline-save-error != "El nombre no puede estar vacío.": StyledButton { text: "Reintentar guardado"; enabled: !root.inline-save-closing; horizontal-stretch: 1; clicked => { root.name-retry(root.game-id, root.name-draft); } }
+                             StyledSwitch { label: "Favorito"; checked: root.favorite; enabled: !root.inline-save-closing; toggled => { root.action("favorite"); } }
+                             StyledSwitch { label: "Abrir Steam antes de lanzar"; checked: root.open-steam-before-launch; enabled: !root.inline-save-closing; toggled => { root.game-field-edited(root.game-id, 9, root.open-steam-before-launch ? "false" : "true"); } }
+                            Text { text: "Notas"; color: Theme.secondary; }
+                            Rectangle {
+                                height: 80px; background: Theme.input; border-width: Theme.border-width; border-color: Theme.accent-outline; border-radius: Theme.radius-token;
+                                  NotesEditor { width: parent.width; height: parent.height; text <=> root.notes-draft; enabled: !root.inline-save-closing; accessible-name: "Notas del juego"; edited => { root.game-field-edited(root.game-id, 8, root.notes-draft); } }
+                            }
+                            if root.inline-notes-error != "": Text { text: root.inline-notes-error; color: Theme.error; wrap: word-wrap; }
+                            if root.inline-notes-error != "": StyledButton { text: "Reintentar notas"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 8); } }
+                            if root.inline-steam-error != "": Text { text: root.inline-steam-error; color: Theme.error; wrap: word-wrap; }
+                            if root.inline-steam-error != "": StyledButton { text: "Reintentar preferencia de Steam"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 9); } }
+                            Text { text: "Portada"; color: Theme.secondary; }
+                            HorizontalBox {
+                                padding: 0px; spacing: Theme.space-2;
+                                Rectangle {
+                                     width: 48px; height: 64px; border-radius: Theme.radius-token; background: Theme.surface-raised; clip: true;
+                                    if root.has-cover: Image { width: parent.width; height: parent.height; source: root.cover; image-fit: contain; }
+                                    if !root.has-cover: Text { text: "—"; color: Theme.text-muted; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                Text { text: root.cover-path == "" ? "Sin portada" : root.cover-path; color: Theme.secondary; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; Tooltip { text: @markdown("\{root.cover-path}"); } }
+                            Rectangle { width: 40px; height: 64px; IconButton { y: (parent.height - self.height) / 2; icon-name: "edit"; accessible-name: "Explorar portada"; enabled: !root.inline-save-closing; clicked => { root.action("pick-game-cover"); } } }
+                            }
+                            if root.inline-cover-error != "": Text { text: root.inline-cover-error; color: Theme.error; wrap: word-wrap; }
+                            if root.inline-cover-error != "": StyledButton { text: "Reintentar portada"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 2); } }
+                            Text { text: "Icono"; color: Theme.secondary; }
+                            HorizontalBox {
+                                padding: 0px; spacing: Theme.space-2;
+                                Rectangle { width: 48px; height: 48px; border-radius: Theme.radius-token; background: Theme.surface-raised; clip: true;
+                                    if root.icon-preview.width > 0 && root.icon-preview.height > 0: Image { width: parent.width; height: parent.height; source: root.icon-preview; image-fit: contain; }
+                                    if root.icon-preview.width == 0 || root.icon-preview.height == 0: Text { text: root.icon-path.ends-with(".ico") ? "ICO sin vista previa" : (root.icon-path == "" ? "▣" : "Vista previa no disponible"); color: Theme.text-muted; width: parent.width; height: parent.height; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
+                                }
+                                Text { text: root.icon-path == "" ? "Sin icono" : root.icon-path; color: Theme.secondary; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; Tooltip { text: @markdown("\{root.icon-path}"); } }
+                                Rectangle { width: 40px; height: 48px; IconButton { y: (parent.height - self.height) / 2; icon-name: "edit"; accessible-name: "Explorar icono"; enabled: !root.inline-save-closing; clicked => { root.action("pick-game-icon"); } } }
+                            }
+                            if root.inline-icon-error != "": Text { text: root.inline-icon-error; color: Theme.error; wrap: word-wrap; }
+                            if root.inline-icon-error != "": StyledButton { text: "Reintentar icono"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 3); } }
+                            StyledButton { text: "Editar detalles…"; horizontal-stretch: 1; clicked => { root.action("edit"); } }
+                             if root.inline-save-error != "" || root.save-error || root.inline-save-pending || root.save-pending: Text { text: root.inline-save-error != "" || root.save-error ? "Revisa el aviso de estado." : "Guardando…"; accessible-role: text; accessible-label: self.text; color: root.inline-save-error != "" || root.save-error ? Theme.error : Theme.secondary; wrap: word-wrap; }
+                     }
+                     SettingsSection {
+                         title: "Buscar en tienda";
+                         description: "Encuentra este juego o busca una portada alternativa.";
+                         horizontal-stretch: 1;
+                         StyledSelector { model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"]; accessible-name: "Tienda para buscar el juego"; current-index: root.search-store-index; horizontal-stretch: 1; selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); } }
+                         StyledButton { text: "Buscar juego"; accessible-label: "Buscar este juego en la tienda seleccionada"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
+                         StyledButton { text: "Buscar portada manualmente…"; horizontal-stretch: 1; clicked => { root.action("artwork"); } }
+                     }
+                 }
+                if root.selected-category == 2: VerticalBox {
+                    padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                    OptimizationNote {
+                        title: "Optimización";
+                        description: root.optimization-reason;
+                        note-width: section-content.width;
                     }
-                    Text { text: "Buscar en tienda"; color: Theme.secondary; }
-                    StyledSelector { model: ["Steam", "Epic Games", "GOG", "Amazon", "itch.io"]; current-index: root.search-store-index; horizontal-stretch: 1; selected => { root.search-store-index = self.current-index; root.search-store-changed(self.current-index); } }
-                    StyledButton { text: "Buscar este juego"; horizontal-stretch: 1; clicked => { root.action("search-game"); } }
+                    OptimizationNote {
+                        title: "OptiBep / BepInEx";
+                        description: "No se instalan DLL. Cervus tampoco recupera ni desinstala desde registros antiguos: no acreditan el origen ni la propiedad de los archivos. Consulta al editor antes de intentar una reparación.";
+                        note-width: section-content.width;
+                    }
+                    OptimizationNote {
+                        title: "Unreal Optimizer";
+                        description: "No se aplican ni restauran perfiles INI automáticamente. Se conservan los respaldos existentes; no cambies archivos protegidos ni atributos de solo lectura.";
+                        note-width: section-content.width;
+                    }
+                    OptimizationNote {
+                        title: "Ajustes oficiales";
+                        description: "Usa solo el menú del juego y las opciones documentadas por el editor. En Fortnite, consulta el modo de renderizado y el límite de FPS disponibles en el menú de vídeo. No hay certificación ni garantía contra sanciones.";
+                        note-width: section-content.width;
+                    }
+                }
+                if root.selected-category == 3: SettingsSection {
+                        title: "Estadísticas";
+                        description: "Información registrada para este juego.";
+                        horizontal-stretch: 1;
+                        SettingsValueRow { title: Texts.source; value: root.source; }
+                        SettingsValueRow { title: Texts.playtime; value: root.playtime; }
+                        SettingsValueRow { title: Texts.last-played-label; value: root.last-played; }
+                        if root.size != "": SettingsValueRow { title: Texts.install-size; value: root.size; }
+                        if !root.confirm-statistics-reset: StyledButton { text: "Reiniciar estadísticas…"; enabled: !root.running; horizontal-stretch: 1; clicked => { root.statistics-reset-owner = root.game-id; root.confirm-statistics-reset = true; } }
+                        if root.confirm-statistics-reset: Text { text: "¿Reiniciar el tiempo jugado y la fecha de último juego? Esta acción no se puede deshacer."; color: Theme.warning; wrap: word-wrap; }
+                        if root.confirm-statistics-reset: HorizontalBox {
+                            padding: 0px; spacing: Theme.space-2;
+                            StyledButton { text: "Cancelar"; horizontal-stretch: 1; clicked => { root.confirm-statistics-reset = false; root.statistics-reset-owner = ""; } }
+                            StyledButton { text: "Confirmar reinicio"; destructive: true; enabled: !root.running; horizontal-stretch: 1; clicked => { root.confirm-statistics-reset = false; if root.statistics-reset-owner == root.game-id && !root.running { root.action("reset-statistics"); } root.statistics-reset-owner = ""; } }
+                        }
+                        if root.running: Text { text: "Detén el juego para reiniciar sus estadísticas."; color: Theme.warning; wrap: word-wrap; }
+                }
+                if root.selected-category == 4: VerticalBox {
+                    padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                      SettingsSection {
+                          title: "Archivos del juego";
+                        description: "Abre la carpeta de instalación para ver los archivos.";
+                        horizontal-stretch: 1;
+                            StyledButton { text: "Abrir carpeta del juego"; horizontal-stretch: 1; clicked => { root.action("open-game-folder"); } }
+                     }
+                      SettingsSection {
+                          title: "Rutas del juego";
+                          description: "Ejecutable y carpeta de instalación.";
+                          horizontal-stretch: 1;
+                             Text { text: "Ejecutable"; color: Theme.secondary; }
+                              HorizontalBox { padding: 0px; spacing: Theme.space-2; TextInput { text: root.executable-path; accessible-name: "Ejecutable del juego"; placeholder-text: "Ruta al ejecutable"; invalid: root.inline-executable-error != ""; enabled: !root.inline-save-closing; horizontal-stretch: 1; edited => { root.game-field-edited(root.game-id, 6, self.text); } } IconButton { icon-name: "edit"; accessible-name: "Seleccionar ejecutable"; enabled: !root.inline-save-closing; clicked => { root.action("pick-game-executable"); } } }
+                             if root.inline-executable-error != "": Text { text: root.inline-executable-error; color: Theme.error; wrap: word-wrap; }
+                             if root.inline-executable-error != "": StyledButton { text: "Reintentar ejecutable"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 6); } }
+                             Text { text: "Carpeta de instalación"; color: Theme.secondary; }
+                              HorizontalBox { padding: 0px; spacing: Theme.space-2; TextInput { text: root.install-path; accessible-name: "Carpeta de instalación"; placeholder-text: "Ruta de instalación"; invalid: root.inline-install-directory-error != ""; enabled: !root.inline-save-closing; horizontal-stretch: 1; edited => { root.game-field-edited(root.game-id, 7, self.text); } } IconButton { icon-name: "edit"; accessible-name: "Seleccionar carpeta de instalación"; enabled: !root.inline-save-closing; clicked => { root.action("pick-game-install-folder"); } } }
+                             if root.inline-install-directory-error != "": Text { text: root.inline-install-directory-error; color: Theme.error; wrap: word-wrap; }
+                             if root.inline-install-directory-error != "": StyledButton { text: "Reintentar carpeta"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 7); } }
+                      }
+                    SettingsSection {
+                            title: "Acción peligrosa";
+                            description: "Quitar este juego de la biblioteca. No se puede hacer mientras está ejecutándose.";
+                            section-background: Theme.error.with-alpha(0.08);
+                            title-color: Theme.error;
+                            horizontal-stretch: 1;
+                            StyledButton { text: "Quitar juego de la biblioteca…"; destructive: true; enabled: !root.running; horizontal-stretch: 1; clicked => { root.action("remove"); } }
+                            if root.running: Text { text: "Cierra el juego antes de poder quitarlo."; color: Theme.warning; wrap: word-wrap; }
+                    }
                 }
                 if root.selected-category == 1: VerticalBox {
-                    padding: 0px; spacing: 8px; horizontal-stretch: 1;
-                    if !root.show-optibep && !root.show-unreal: Text { text: "No se detectaron optimizaciones compatibles para este juego."; color: Theme.text-muted; wrap: word-wrap; }
-                    if root.show-optibep: OptiBepPanel {
-        variant <=> root.optibep-variant;
-        installed: root.optibep-installed;
-        detection-suggestion: root.optibep-suggestion;
-        busy: root.optibep-busy;
-        game-running: root.running;
-        enabled: root.optibep-enabled;
-        can-install: root.optibep-can-install;
-        action(command, variant) => { root.optibep-action(command, variant); }
-        variant-changed(variant) => { root.optibep-variant-changed(variant); }
+                    padding: 0px; spacing: Theme.space-2; horizontal-stretch: 1;
+                    SettingsSection {
+                        title: "Lanzamiento";
+                        description: "Edita los argumentos y la carpeta de trabajo. Los cambios se validan y guardan automáticamente.";
+                        horizontal-stretch: 1;
+                         Text { text: "Argumentos"; color: Theme.text-muted; }
+                         HorizontalBox {
+                             padding: 0px; spacing: Theme.space-2;
+                             TextInput {
+                            text <=> root.arguments-draft;
+                            enabled: !root.inline-save-closing;
+                            accessible-name: "Argumentos de lanzamiento";
+                            placeholder-text: "Ej.: --safe \"dos palabras\"";
+                            invalid: root.inline-arguments-error != "";
+                            edited => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 0, root.arguments-draft); }
+                         }
+                         }
+                         if root.inline-arguments-error != "": Text { text: root.inline-arguments-error; color: Theme.error; wrap: word-wrap; }
+                        if root.inline-arguments-error != "": StyledButton { text: "Reintentar argumentos"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 0); } }
+                          Text { text: "Carpeta de trabajo (vacía = carpeta del ejecutable)"; color: Theme.text-muted; wrap: word-wrap; }
+                         HorizontalBox {
+                             padding: 0px; spacing: Theme.space-2;
+                             TextInput {
+                                 text <=> root.working-directory-draft;
+                                 enabled: !root.inline-save-closing;
+                                 accessible-name: "Carpeta de trabajo";
+                                 placeholder-text: "Ruta de carpeta";
+                                 invalid: root.inline-working-directory-error != "";
+                                 horizontal-stretch: 1;
+                                 min-width: 120px;
+                                 edited => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 1, root.working-directory-draft); }
+                             }
+                             IconButton { icon-name: "edit"; accessible-name: "Seleccionar carpeta de trabajo"; enabled: !root.inline-save-closing; clicked => { root.action("pick-game-working-folder"); } }
+                         }
+                        if root.inline-working-directory-error != "": Text { text: root.inline-working-directory-error; color: Theme.error; wrap: word-wrap; }
+                        if root.inline-working-directory-error != "": StyledButton { text: "Reintentar carpeta"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 1); } }
+                        if root.inline-field-error != "": Text { text: root.inline-field-error; color: Theme.error; wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                         Text { text: "Variables de entorno · solo .exe nativo (no Steam ni scripts). Se guardan en texto plano en la biblioteca; no incluyas secretos."; color: Theme.text-muted; wrap: word-wrap; horizontal-alignment: center; }
+                         Rectangle { height: 88px; horizontal-stretch: 1; background: Theme.input; border-width: Theme.border-width; border-color: Theme.accent-outline; border-radius: Theme.radius-token;
+                          NotesEditor {
+                              text <=> root.environment-draft;
+                              width: parent.width; height: parent.height;
+                             enabled: !root.inline-save-closing;
+                             accessible-name: "Variables de entorno";
+                             placeholder-text: "NOMBRE=valor (una por línea)";
+                             invalid: root.inline-environment-error != "";
+                             edited => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 4, root.environment-draft); }
+                         }
+                         }
+                        if root.inline-environment-error != "": Text { text: root.inline-environment-error; color: Theme.error; wrap: word-wrap; }
+                        if root.inline-environment-error != "": StyledButton { text: "Reintentar variables"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 4); } }
+                        if root.process-priority-enabled: Text { text: "Prioridad del proceso (.exe nativo)"; color: Theme.secondary; }
+                        if root.process-priority-enabled: HorizontalBox {
+                            padding: 0px; spacing: Theme.space-1; horizontal-stretch: 1;
+                            StyledButton { text: "Normal"; selected: root.process-priority-index == 0; enabled: !root.inline-save-closing; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; clicked => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 5, "normal"); } }
+                            StyledButton { text: "Baja"; selected: root.process-priority-index == 1; enabled: !root.inline-save-closing; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; clicked => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 5, "low"); } }
+                            StyledButton { text: "Alta"; selected: root.process-priority-index == 2; enabled: !root.inline-save-closing; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; clicked => { root.inline-field-error = ""; root.game-field-edited(root.game-id, 5, "high"); } }
+                        }
+                        if root.inline-priority-error != "": Text { text: root.inline-priority-error; color: Theme.error; wrap: word-wrap; }
+                        if root.inline-priority-error != "": StyledButton { text: "Reintentar prioridad"; enabled: !root.inline-save-closing; clicked => { root.game-field-retry(root.game-id, 5); } }
+                        if root.process-priority-enabled: Text { text: "Cambia solo la clase de planificación de Windows; no eleva privilegios ni garantiza más rendimiento. No se aplica a .com, Steam, scripts ni accesos directos."; color: Theme.text-muted; wrap: word-wrap; }
+                         if root.inline-field-error != "" || root.inline-field-pending: Text { text: root.inline-field-error != "" ? "No se pudo guardar; corrige el valor para reintentar." : "Guardando…"; color: root.inline-field-error != "" ? Theme.error : Theme.secondary; }
                     }
-                    if root.show-unreal: UnrealOptimizerPanel {
-        status: root.unreal-status;
-        busy: root.unreal-busy || root.running;
-        anticheat-active: root.unreal-anticheat-active;
-        action(command, profile, read_only, confirmed) => { root.unreal-action(command, profile, read_only, confirmed); }
+                }
                     }
                 }
-                if root.selected-category == 2: StyledButton { text: "Buscar portada manualmente"; horizontal-stretch: 1; clicked => { root.action("artwork"); } }
-                if root.selected-category == 3: HorizontalBox { padding: 0px; spacing: 8px; horizontal-stretch: 1;
-                    StyledButton { text: "Crear accesos"; horizontal-stretch: 1; clicked => { root.action("create-shortcuts"); } }
-                    StyledButton { text: "Quitar accesos"; horizontal-stretch: 1; clicked => { root.action("remove-shortcuts"); } }
+                settings-icon-bar := Rectangle {
+                    height: 60px; horizontal-stretch: 1; background: Theme.surface;
+                    accessible-role: none;
+                    border-width: root.tutorial-highlight ? 3px : 0px;
+                    border-color: Theme.accent;
+                     border-radius: Theme.radius-token;
+                    Rectangle {
+                      x: 0px; y: 2px; width: parent.width; height: 56px;
+                      SettingsTab { x: 0px; width: parent.width / 5; label: "Vista"; accessible-name: "Vista"; icon-name: "grid"; selected: root.selected-category == 0; activate => { root.selected-category = 0; } navigate(d) => { root.selected-category = Math.mod(root.selected-category + d + 5, 5); } }
+                      SettingsTab { x: parent.width / 5; width: parent.width / 5; label: "Lanzar"; accessible-name: "Lanzamiento"; icon-name: "play"; selected: root.selected-category == 1; activate => { root.selected-category = 1; } navigate(d) => { root.selected-category = Math.mod(root.selected-category + d + 5, 5); } }
+                      SettingsTab { x: parent.width * 2 / 5; width: parent.width / 5; label: "Opt."; accessible-name: "Optimización"; icon-name: "settings"; selected: root.selected-category == 2; activate => { root.selected-category = 2; } navigate(d) => { root.selected-category = Math.mod(root.selected-category + d + 5, 5); } }
+                      SettingsTab { x: parent.width * 3 / 5; width: parent.width / 5; label: "Datos"; accessible-name: "Estadísticas"; icon-name: "most-played"; selected: root.selected-category == 3; activate => { root.selected-category = 3; } navigate(d) => { root.selected-category = Math.mod(root.selected-category + d + 5, 5); } }
+                      SettingsTab { x: parent.width * 4 / 5; width: parent.width / 5; label: "Archivos"; accessible-name: "Archivos"; icon-name: "folder"; selected: root.selected-category == 4; activate => { root.selected-category = 4; } navigate(d) => { root.selected-category = Math.mod(root.selected-category + d + 5, 5); } }
+                    }
                 }
-                if root.selected-category == 4: VerticalBox { padding: 0px; spacing: 4px; horizontal-stretch: 1;
-                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.source; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.source; color: Theme.text; horizontal-alignment: right; } }
-                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.playtime; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.playtime; color: Theme.text; horizontal-alignment: right; } }
-                    HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.last-played-label; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.last-played; color: Theme.text; horizontal-alignment: right; } }
-                    if root.size != "": HorizontalBox { padding: 0px; spacing: 8px; Text { text: Texts.install-size; color: Theme.secondary; horizontal-stretch: 1; } Text { text: root.size; color: Theme.text; horizontal-alignment: right; } }
-                }
-                if root.selected-category == 5: HorizontalBox { padding: 0px; height: 40px; spacing: 8px; horizontal-stretch: 1;
-                    IconButton { icon-name: "open-folder"; accessible-name: Texts.open-folder; clicked => { root.action("open-game-folder"); } }
-                    IconButton { icon-name: "trash"; accessible-name: Texts.remove; enabled: !root.running; clicked => { root.action("remove"); } }
-                }
-            }
         }
     }
 }

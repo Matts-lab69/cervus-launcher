@@ -9,9 +9,9 @@ export component LogsDialog inherits VerticalBox {
     in-out property <int> filter: 4;
     callback refresh(int);
 
-    padding: 0px; spacing: 12px;
+    padding: 0px; spacing: Theme.space-3;
     HorizontalBox {
-        padding: 0px; spacing: 8px;
+        padding: 0px; spacing: Theme.space-2;
         StyledSelector {
             horizontal-stretch: 1;
             accessible-name: Texts.log-level;

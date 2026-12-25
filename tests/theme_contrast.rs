@@ -3,6 +3,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+slint::slint! {
+    import { Theme } from "ui/theme.slint";
+    export component ContrastProbe inherits Window {
+        in property <color> accent-value;
+        in property <color> background-value;
+        out property <color> indicator-value: Theme.accent-indicator(root.accent-value, root.background-value);
+    }
+}
+
 const THEME_SOURCE: &str = include_str!("../ui/theme.slint");
 const TEXT_CONTRAST: f64 = 4.5;
 const NON_TEXT_CONTRAST: f64 = 3.0;
@@ -88,9 +97,19 @@ fn all_contrasts_used_by_slint_controls_meet_their_thresholds() {
         ("text", "background"),
         ("text", "surface"),
         ("text", "surface-raised"),
+        ("input-text", "input"),
+        ("button-text", "button"),
+        ("button-text", "button-hover"),
+        ("button-text", "button-pressed"),
         ("secondary", "background"),
         ("secondary", "surface"),
         ("secondary", "surface-raised"),
+        ("secondary", "input"),
+        ("secondary", "button"),
+        ("secondary", "button-hover"),
+        ("secondary", "button-pressed"),
+        // Normal text remains checked on the raised surface in both modes.
+        ("text", "surface-raised"),
         ("success", "surface"),
         ("success", "surface-raised"),
         ("warning", "surface"),
@@ -100,39 +119,27 @@ fn all_contrasts_used_by_slint_controls_meet_their_thresholds() {
         ("on-error", "error"),
         ("on-error", "error-hover"),
         ("on-error", "error-pressed"),
-        ("button-text", "button"),
-        ("button-text", "button-hover"),
-        ("button-text", "button-pressed"),
         ("disabled-text", "button-disabled"),
-        ("text", "input"),
         ("placeholder", "input"),
+        ("placeholder", "background"),
+        ("placeholder", "surface"),
+        ("placeholder", "surface-raised"),
         ("text", "selection"),
         ("thumbnail-foreground", "thumbnail-background"),
         ("disabled-text", "input"),
         ("disabled-text", "background"),
         ("disabled-text", "surface"),
         ("disabled-text", "surface-raised"),
-        ("destructive-text", "error"),
-        ("destructive-text", "error-hover"),
-        ("destructive-text", "error-pressed"),
+        // Destructive actions keep the neutral button fill and use the error
+        // color as their discreet label, including interactive states.
+        ("error", "button"),
+        ("error", "button-hover"),
+        ("error", "button-pressed"),
     ];
     let indicator_pairs = [
         ("border", "input"),
         ("border", "surface"),
         ("border", "surface-raised"),
-        ("focus", "input"),
-        ("focus", "surface"),
-        ("focus", "surface-raised"),
-        ("focus", "button"),
-        ("focus", "button-hover"),
-        ("focus", "button-pressed"),
-        ("focus", "button-disabled"),
-        ("focus-on-accent", "accent"),
-        ("focus-on-accent", "accent-hover"),
-        ("focus-on-accent", "accent-pressed"),
-        ("focus-on-error", "error"),
-        ("focus-on-error", "error-hover"),
-        ("focus-on-error", "error-pressed"),
     ];
     let mut lowest_text = (f64::INFINITY, String::new());
     let mut lowest_indicator = (f64::INFINITY, String::new());
@@ -161,6 +168,7 @@ fn all_contrasts_used_by_slint_controls_meet_their_thresholds() {
             );
         }
         check_composites(mode, &mut lowest_text, &mut failures);
+        check_colored_focus(mode, &colors, &mut lowest_indicator, &mut failures);
     }
     println!(
         "Lowest text contrast: {:.2}:1 ({})",
@@ -175,6 +183,244 @@ fn all_contrasts_used_by_slint_controls_meet_their_thresholds() {
         "Contrast failures:\n{}",
         failures.join("\n")
     );
+}
+
+fn check_colored_focus(
+    mode: &str,
+    colors: &HashMap<String, [u8; 3]>,
+    lowest: &mut (f64, String),
+    failures: &mut Vec<String>,
+) {
+    for (role, background_role) in [("focus-on-accent", "accent"), ("focus-on-error", "error")] {
+        let base = if background_role == "accent" {
+            parse_hex("#e5484d").unwrap()
+        } else {
+            resolved_theme_color(colors, mode, background_role).1
+        };
+        // Slint Color.mix applies `factor` to `self`, not to `other`.
+        let darker = mix_black(base, 0.84);
+        let lighter = mix_white(base, 0.84);
+        let foreground = if contrast_ratio(darker, base) >= contrast_ratio(lighter, base) {
+            darker
+        } else {
+            lighter
+        };
+        let states = if background_role == "accent" {
+            vec![
+                ("accent", base),
+                ("accent-hover", mix_white(base, 0.05)),
+                ("accent-pressed", mix_white(base, 0.10)),
+            ]
+        } else {
+            ["error", "error-hover", "error-pressed"]
+                .map(|state| (state, resolved_theme_color(colors, mode, state).1))
+                .to_vec()
+        };
+        for (state, background) in states {
+            let ratio = contrast_ratio(foreground, background);
+            println!("Theme.{role} on Theme.{state} ({mode}): {ratio:.2}:1 (3.0:1)");
+            record_ratio(
+                ratio,
+                &format!("Theme.{role} on Theme.{state} ({mode})"),
+                NON_TEXT_CONTRAST,
+                lowest,
+                failures,
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_tab_text_icons_and_focus_use_their_rendered_theme_combinations() {
+    let settings = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/components/GameDetail.slint"),
+    )
+    .unwrap();
+    let tab = settings
+        .split_once("component SettingsTab inherits FocusScope {")
+        .expect("Falta el componente SettingsTab")
+        .1
+        .split_once("component ")
+        .expect("Falta el componente posterior a SettingsTab")
+        .0;
+    assert!(tab.contains("icon-color: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : Theme.button-text;"));
+    assert!(tab.contains("Text { text: root.label; color: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : Theme.button-text;"));
+    assert!(tab.contains("border-color: Theme.accent-indicator(Theme.accent, Theme.surface);"));
+    assert!(tab.contains("background: root.selected ? Theme.accent-indicator(Theme.accent, Theme.surface) : transparent;"));
+    let bar = settings
+        .split_once("settings-icon-bar := Rectangle {")
+        .expect("Falta la barra de pestañas de ajustes")
+        .1
+        .split_once("SettingsTab {")
+        .expect("La barra de ajustes no contiene pestañas")
+        .0;
+    assert!(bar.contains("background: Theme.surface;"));
+
+    let colors = source_colors();
+    let accent = parse_hex("#e5484d").unwrap(); // Theme.resolved-accent source default.
+    for mode in ["light", "dark"] {
+        let surface = resolved_theme_color(&colors, mode, "surface").1;
+        let button_text = resolved_theme_color(&colors, mode, "button-text").1;
+        for (state, foreground, background) in [
+            ("unselected tab icon", button_text, surface),
+            ("selected tab icon", accent, surface),
+            ("selected tab indicator", accent, surface),
+        ] {
+            let ratio = contrast_ratio(foreground, background);
+            println!("Settings tab {mode} {state} on Theme.surface: {ratio:.2}:1 (3.0:1 non-text)");
+            assert!(ratio >= NON_TEXT_CONTRAST, "{mode} {state}: {ratio:.2}:1");
+        }
+
+        // Follow Theme.focus-tone() for the source-default accent and mode's
+        // actual opaque neutral fills, then check the focus ring against all
+        // relevant rendered surfaces. Runtime-custom accents are not covered.
+        let neutral = ["input", "button", "button-hover", "button-pressed"]
+            .map(|role| resolved_theme_color(&colors, mode, role).1);
+        let darker = mix_black(accent, 0.6);
+        let lighter = mix_white(accent, 0.6);
+        let min_candidate = |candidate| {
+            neutral
+                .iter()
+                .map(|background| contrast_ratio(candidate, *background))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let focus = if min_candidate(accent) >= 3.0 {
+            accent
+        } else if min_candidate(darker) >= 3.0 {
+            darker
+        } else if min_candidate(lighter) >= 3.0 {
+            lighter
+        } else {
+            mix_white(accent, 0.84)
+        };
+        for role in [
+            "input",
+            "surface",
+            "surface-raised",
+            "button",
+            "button-hover",
+            "button-pressed",
+        ] {
+            let background = resolved_theme_color(&colors, mode, role).1;
+            let ratio = contrast_ratio(focus, background);
+            println!("Theme.focus {mode} on Theme.{role}: {ratio:.2}:1 (3.0:1)");
+            assert!(
+                ratio >= NON_TEXT_CONTRAST,
+                "Theme.focus {mode} on {role}: {ratio:.2}:1"
+            );
+        }
+    }
+    println!("Not computed: custom runtime accents and system-palette mode 0; Theme.resolved-accent / SystemPalette are runtime inputs.");
+}
+
+#[test]
+fn runtime_accent_labels_tabs_and_focus_meet_contrast_in_both_modes() {
+    let colors = source_colors();
+    let presets = cervus_launcher::ui::visual_preferences::ACCENT_PRESETS;
+    let accents = presets
+        .into_iter()
+        .chain([
+            "#123456", "#abcdef", "#d99a2b", "#000000", "#ffffff", "#808080", "#00ff00", "#0000ff",
+        ])
+        .map(|hex| (hex, parse_hex(hex).unwrap()));
+
+    for mode in ["light", "dark"] {
+        let neutral_surfaces = ["background", "surface", "surface-raised"]
+            .map(|role| resolved_theme_color(&colors, mode, role).1);
+        let focus_surfaces = ["input", "button", "button-hover", "button-pressed"]
+            .map(|role| resolved_theme_color(&colors, mode, role).1);
+
+        for (hex, accent) in accents.clone() {
+            for (state, fill) in [
+                ("normal", accent),
+                ("hover", mix_white(accent, 0.05)),
+                ("pressed", mix_white(accent, 0.10)),
+            ] {
+                // Theme.foreground-on() is resolved against each effective state fill.
+                let text =
+                    if contrast_ratio([0, 0, 0], fill) >= contrast_ratio([255, 255, 255], fill) {
+                        [0, 0, 0]
+                    } else {
+                        [255, 255, 255]
+                    };
+                let ratio = contrast_ratio(text, fill);
+                assert!(
+                    ratio >= TEXT_CONTRAST,
+                    "runtime accent {hex} {mode} {state} label: {ratio:.2}:1"
+                );
+            }
+
+            // Mirror Theme.accent-indicator(): preserve the accent where it
+            // passes, otherwise move toward the higher-contrast endpoint.
+            let surface = neutral_surfaces[1];
+            let target =
+                if contrast_ratio([255, 255, 255], surface) >= contrast_ratio([0, 0, 0], surface) {
+                    [255, 255, 255]
+                } else {
+                    [0, 0, 0]
+                };
+            let selected_indicator = if contrast_ratio(accent, surface) >= NON_TEXT_CONTRAST {
+                accent
+            } else {
+                (1..=10)
+                    .map(|step| mix_toward(accent, target, 1.0 - f64::from(step) / 10.0))
+                    .find(|candidate| contrast_ratio(*candidate, surface) >= NON_TEXT_CONTRAST)
+                    .unwrap_or(target)
+            };
+            assert!(
+                contrast_ratio(selected_indicator, surface) >= NON_TEXT_CONTRAST,
+                "runtime accent {hex} {mode} selected-tab indicator: {:.2}:1",
+                contrast_ratio(selected_indicator, surface)
+            );
+
+            // Slint mix() weights self by its factor: 0.4 self means 0.6 black/
+            // white, and the 0.16-self fallback means 0.84 white.
+            let darker = mix_black(accent, 0.6);
+            let lighter = mix_white(accent, 0.6);
+            let minimum = |candidate| {
+                focus_surfaces
+                    .iter()
+                    .map(|background| contrast_ratio(candidate, *background))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let focus = if minimum(accent) >= NON_TEXT_CONTRAST {
+                accent
+            } else if minimum(darker) >= NON_TEXT_CONTRAST {
+                darker
+            } else if minimum(lighter) >= NON_TEXT_CONTRAST {
+                lighter
+            } else {
+                mix_white(accent, 0.84)
+            };
+            for (index, background) in focus_surfaces.iter().enumerate() {
+                let ratio = contrast_ratio(focus, *background);
+                assert!(
+                    ratio >= NON_TEXT_CONTRAST,
+                    "runtime accent {hex} {mode} focus surface {index}: {ratio:.2}:1"
+                );
+            }
+
+            // Normal/muted labels must remain legible on each principal neutral surface.
+            for label in [
+                resolved_theme_color(&colors, mode, "text").1,
+                resolved_theme_color(&colors, mode, "secondary").1,
+            ] {
+                for background in neutral_surfaces {
+                    assert!(contrast_ratio(label, background) >= TEXT_CONTRAST);
+                }
+            }
+        }
+    }
+
+    assert!(THEME_SOURCE.contains("out property <color> focus: self.focus-tone();"));
+    assert!(THEME_SOURCE.contains(
+        "public pure function accent-indicator(value: color, background: color) -> color"
+    ));
+    assert!(
+        THEME_SOURCE.contains("out property <color> accent-text: self.foreground-on(self.accent);")
+    );
+    assert!(THEME_SOURCE.contains("self.accent-fill(true, false)"));
+    println!("Scope: source-default neutral surfaces plus listed preset/test accents. Runtime system palettes and arbitrary runtime-generated accent values are not exhaustively covered.");
 }
 
 fn rgba_property(name: &str, mode: &str) -> ([u8; 3], f64) {
@@ -304,6 +550,65 @@ fn mix_white(rgb: [u8; 3], amount: f64) -> [u8; 3] {
     rgb.map(|channel| (f64::from(channel) * (1.0 - amount) + 255.0 * amount).round() as u8)
 }
 
+fn mix_black(rgb: [u8; 3], amount: f64) -> [u8; 3] {
+    rgb.map(|channel| (f64::from(channel) * (1.0 - amount)).round() as u8)
+}
+
+fn mix_toward(rgb: [u8; 3], target: [u8; 3], target_amount: f64) -> [u8; 3] {
+    std::array::from_fn(|index| {
+        (f64::from(rgb[index]) * (1.0 - target_amount) + f64::from(target[index]) * target_amount)
+            .round() as u8
+    })
+}
+
+#[test]
+fn input_and_sidebar_indicators_contrast_with_effective_opaque_fills() {
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    let probe = ContrastProbe::new().unwrap();
+    let input = include_str!("../ui/components/TextInput.slint");
+    let sidebar = include_str!("../ui/components/Sidebar.slint");
+    assert!(input.contains("icon-color: Theme.accent-indicator(Theme.accent, Theme.input)"));
+    assert_eq!(
+        sidebar
+            .matches("Theme.accent.with-alpha(1.0).mix(Theme.surface, 0.18)")
+            .count(),
+        2
+    );
+    assert_eq!(
+        sidebar
+            .matches("Theme.accent-indicator(Theme.accent, parent.background)")
+            .count(),
+        3
+    );
+
+    let colors = source_colors();
+    for mode in ["light", "dark"] {
+        let surface = resolved_theme_color(&colors, mode, "surface").1;
+        let input_background = resolved_theme_color(&colors, mode, "input").1;
+        for hex in cervus_launcher::ui::visual_preferences::ACCENT_PRESETS
+            .into_iter()
+            .chain(["#ffffff", "#000000", "#808080", "#00ff00", "#123456"])
+        {
+            let accent = parse_hex(hex).unwrap();
+            let selected_background = mix_toward(surface, accent, 0.18);
+            for background in [input_background, selected_background] {
+                probe.set_accent_value(slint::Color::from_rgb_u8(accent[0], accent[1], accent[2]));
+                probe.set_background_value(slint::Color::from_rgb_u8(
+                    background[0],
+                    background[1],
+                    background[2],
+                ));
+                let actual = probe.get_indicator_value();
+                let indicator = [actual.red(), actual.green(), actual.blue()];
+                assert!(
+                    contrast_ratio(indicator, background) >= NON_TEXT_CONTRAST,
+                    "{mode} {hex} {background:?}"
+                );
+            }
+        }
+    }
+}
+
 fn measure_pair(
     colors: &HashMap<String, [u8; 3]>,
     mode: &str,
@@ -313,16 +618,11 @@ fn measure_pair(
     lowest: &mut (f64, String),
     failures: &mut Vec<String>,
 ) {
-    let foreground_token = format!("{mode}-{foreground_role}");
-    let background_token = format!("{mode}-{background_role}");
-    let foreground = *colors
-        .get(&foreground_token)
-        .unwrap_or_else(|| panic!("Missing palette token `{foreground_token}` in ui/theme.slint"));
-    let background = *colors
-        .get(&background_token)
-        .unwrap_or_else(|| panic!("Missing palette token `{background_token}` in ui/theme.slint"));
+    let (foreground_token, foreground) = resolved_theme_color(colors, mode, foreground_role);
+    let (background_token, background) = resolved_theme_color(colors, mode, background_role);
     let ratio = contrast_ratio(foreground, background);
     let pair = format!("{foreground_token} on {background_token}");
+    println!("Contrast {pair}: {ratio:.2}:1 (required {threshold:.1}:1)");
     if ratio < lowest.0 {
         *lowest = (ratio, pair.clone());
     }
@@ -331,6 +631,28 @@ fn measure_pair(
             "Insufficient contrast for {pair}: {ratio:.2}:1; required {threshold:.1}:1"
         ));
     }
+}
+
+// Resolve only source-defined, mode-specific values. Dynamic colors that
+// depend on runtime accent/system palette are reported as non-computable.
+fn resolved_theme_color(
+    colors: &HashMap<String, [u8; 3]>,
+    mode: &str,
+    role: &str,
+) -> (String, [u8; 3]) {
+    let property = match role {
+        "secondary" => "text-muted",
+        "input-text" => "input-text",
+        "button-text" => "button-text",
+        _ => role,
+    };
+    let token = format!("{mode}-{role}");
+    if let Some(value) = colors.get(&token) {
+        return (token, *value);
+    }
+    let (value, alpha) = rgba_property(property, mode);
+    assert_eq!(alpha, 1.0, "Expected opaque resolved token {property}");
+    (format!("Theme.{role} ({mode})"), value)
 }
 
 #[test]
@@ -389,10 +711,12 @@ fn search_focus_is_forwarded_to_the_native_text_input() {
         !text_input.contains("TouchArea"),
         "The text input must not place a touch overlay over the native input"
     );
-    assert!(
-        header.contains("search-input.input-has-focus"),
-        "HeaderBar must report the native input focus state"
-    );
+    assert!(main.contains("event.modifiers.control && event.text == \"f\""));
+    assert!(main.contains("focus-search-request += 1"));
+    assert!(header.contains("TheTextInput as TextInput"));
+    assert!(header.contains("search-input := TextInput"));
+    assert!(header.contains("search-input.focus()"));
+    assert!(header.contains("search-changed(root.search)"));
 }
 
 #[test]
@@ -401,7 +725,13 @@ fn semantic_controls_have_accessible_roles_and_labels() {
     let input = fs::read_to_string(root.join("ui/components/TextInput.slint")).unwrap();
     let selector = fs::read_to_string(root.join("ui/components/StyledSelector.slint")).unwrap();
     let mut main = fs::read_to_string(root.join("ui/main.slint")).unwrap();
-    for component in ["GameFormDialog", "SettingsDialog", "LibraryToolbar"] {
+    for component in [
+        "GameFormDialog",
+        "SettingsDialog",
+        "LibraryToolbar",
+        "Sidebar",
+        "HeaderBar",
+    ] {
         main.push_str(
             &fs::read_to_string(root.join(format!("ui/components/{component}.slint"))).unwrap(),
         );
@@ -446,9 +776,9 @@ fn error_banner_buttons_use_semantic_on_error_variant() {
     )
     .unwrap();
     assert_eq!(main.matches("on-error: true;").count(), 2);
-    assert!(button.contains("root.on-error || root.destructive ? Theme.on-error"));
-    assert!(button.contains("root.on-error ? Theme.on-error : Theme.border"));
-    assert!(button.contains("root.on-error || root.destructive ? Theme.focus-on-error"));
+    assert!(button.contains("property <bool> danger: root.on-error || root.destructive;"));
+    assert!(button.contains("root.danger ? Theme.error.with-alpha(0.55)"));
+    assert!(button.contains("root.danger ? Theme.error : root.accent"));
 }
 
 #[test]
@@ -457,8 +787,14 @@ fn game_card_enter_and_space_dispatch_activation_callbacks() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/components/GameCard.slint"),
     )
     .unwrap();
-    assert!(card.contains("event.text == \" \" { root.clicked(); root.activated(); accept }"));
-    assert!(card.contains("event.text == Key.Return { root.clicked(); root.activated(); accept }"));
+    assert!(card.contains("if event.text == \" \" { root.clicked(); root.activated(); accept }"));
+    assert!(card
+        .contains("else if event.text == Key.Return { root.clicked(); root.activated(); accept }"));
+    assert!(card.contains("else { reject }"));
+    assert!(card.contains("accessible-role: button;"));
+    assert!(card.contains("accessible-label: root.name;"));
+    assert!(card.contains("focus-scope.has-focus"));
+    assert!(card.contains("accessible-action-default => { root.clicked(); root.activated(); }"));
 }
 
 #[test]

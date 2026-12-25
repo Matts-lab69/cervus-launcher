@@ -8,8 +8,8 @@ export component ModalShell inherits Rectangle {
     in property <length> panel-height: 560px;
     out property <length> content-width: panel.width;
     out property <length> content-height: panel.height;
-    visible: root.active;
     x: 0px; y: 0px; width: root.host-width; height: root.host-height;
+    visible: root.active;
     background: Theme.overlay;
     TouchArea { clicked => { } }
     panel := Rectangle {

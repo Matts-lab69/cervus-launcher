@@ -12,7 +12,7 @@ export component LibraryToolbar inherits HorizontalBox {
     callback sort-changed(int);
     callback view-changed(bool);
     callback card-size-changed(int);
-    height: 40px; spacing: 8px; padding: 0px;
+    height: 40px; spacing: 6px; padding: 0px;
     Text { text: "" + root.count; color: Theme.secondary; vertical-alignment: center; }
     Rectangle { horizontal-stretch: 1; }
     StyledSelector { accessible-name: Texts.sort-order; model: [Texts.name, Texts.last-played, Texts.playtime, Texts.added]; current-index <=> root.sort-index; selected => { root.sort-changed(root.sort-index); } }

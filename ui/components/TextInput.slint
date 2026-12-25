@@ -7,6 +7,7 @@ export component TheTextInput inherits FocusScope {
     in property <string> accessible-name: "";
     in property <string> icon-name: "";
     in property <bool> password: false;
+    in property <bool> invalid: false;
     property <length> text-inset: root.icon-name == "" ? 10px : 38px;
     callback edited();
     callback accepted();
@@ -20,13 +21,13 @@ export component TheTextInput inherits FocusScope {
     forward-focus: input;
     Rectangle {
         background: Theme.input;
-        border-width: input.has-focus && root.icon-name == "" ? 2px : 1px;
-        border-color: root.icon-name != "" ? (input.has-focus ? Theme.accent : Theme.accent-outline) : input.has-focus ? Theme.accent : Theme.border;
-        border-radius: Theme.radius-small;
-        if root.icon-name != "": Icon { name: root.icon-name; size: 18px; x: 12px; y: (parent.height - self.height) / 2; icon-color: Theme.accent; }
+        border-width: input.has-focus ? Theme.border-width * 2 : Theme.border-width;
+        border-color: root.invalid ? Theme.error : input.has-focus ? Theme.border-focus : Theme.accent-outline;
+        border-radius: Theme.radius-token;
+        if root.icon-name != "": Icon { name: root.icon-name; size: 18px; x: 12px; y: (parent.height - self.height) / 2; icon-color: Theme.accent-indicator(Theme.accent, Theme.input); }
         input := TextInput {
             input-type: root.password ? InputType.password : InputType.text;
-            x: root.text-inset; y: 2px; width: max(0px, parent.width - root.text-inset - 10px); height: parent.height - 4px;
+            x: root.text-inset; y: Theme.border-width; width: max(0px, parent.width - root.text-inset - Theme.space-2); height: parent.height - Theme.border-width * 2;
             accessible-role: text-input;
             accessible-label: root.accessible-name;
             text <=> root.text;
@@ -38,8 +39,35 @@ export component TheTextInput inherits FocusScope {
             accepted => { root.accepted(); }
         }
         if root.text == "" && !input.has-focus && root.placeholder-text != "": Text {
-            x: root.text-inset; y: 2px; width: max(0px, parent.width - root.text-inset - 10px); height: parent.height - 4px;
+            x: root.text-inset; y: Theme.border-width; width: max(0px, parent.width - root.text-inset - Theme.space-2); height: parent.height - Theme.border-width * 2;
             text: root.placeholder-text; color: Theme.placeholder; vertical-alignment: center; overflow: elide;
         }
+    }
+}
+
+export component TheNotesInput inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> invalid: false;
+    in property <string> accessible-name: "Text area";
+    in property <string> placeholder-text: "";
+    callback edited();
+    background: transparent;
+    border-width: root.invalid ? Theme.border-width : 0px;
+    border-color: Theme.error;
+    border-radius: Theme.radius-token;
+    editor := TextInput {
+        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+        single-line: false; wrap: word-wrap; text <=> root.text;
+        color: Theme.text;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.text;
+        accessible-role: text-input; accessible-label: root.accessible-name;
+        enabled: root.enabled;
+        edited => { root.edited(); }
+    }
+    if root.text == "" && !editor.has-focus && root.placeholder-text != "": Text {
+        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+        text: root.placeholder-text; color: Theme.placeholder; wrap: word-wrap;
     }
 }

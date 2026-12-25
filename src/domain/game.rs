@@ -1,5 +1,6 @@
 use crate::domain::errors::DomainError;
 use crate::domain::ids::GameId;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -34,6 +35,14 @@ pub enum InstallStatus {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ProcessPriority {
+    #[default]
+    Normal,
+    Low,
+    High,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Game {
     pub id: GameId,
@@ -41,7 +50,11 @@ pub struct Game {
     pub install_dir: PathBuf,
     pub executable: PathBuf,
     #[serde(default)]
+    pub process_priority: ProcessPriority,
+    #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
     pub working_dir: Option<PathBuf>,
     pub cover: Option<PathBuf>,
     #[serde(default)]
@@ -96,7 +109,9 @@ impl Game {
             name,
             install_dir,
             executable,
+            process_priority: ProcessPriority::Normal,
             args: Vec::new(),
+            environment: BTreeMap::new(),
             working_dir: None,
             cover: None,
             source: GameSource::Manual,
@@ -117,6 +132,15 @@ impl Game {
     }
     pub fn executable_identity(&self) -> String {
         normalized_path(&self.executable)
+    }
+
+    pub fn supports_process_priority(&self) -> bool {
+        self.platform == Platform::Native
+            && !matches!(self.source, GameSource::Steam { .. })
+            && self
+                .executable
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
     }
 }
 

@@ -39,10 +39,6 @@ pub enum Event {
         game_id: u64,
         result: Result<Vec<Candidate>, String>,
     },
-    FallbackResults {
-        operation: u64,
-        result: Result<Vec<Candidate>, String>,
-    },
     Preview {
         operation: u64,
         result: Result<CachedPreview, String>,
@@ -178,7 +174,6 @@ trait Transport: Send + Sync + 'static {
         key: Option<&str>,
         token: &Cancellation,
     ) -> Result<Vec<ArtworkGameCandidate>, ArtworkError>;
-    fn fallback(&self, query: &str, token: &Cancellation) -> Result<Vec<Artwork>, ArtworkError>;
     fn search_grids(
         &self,
         game_id: u64,
@@ -197,9 +192,6 @@ impl Transport for NetworkTransport {
         token: &Cancellation,
     ) -> Result<Vec<ArtworkGameCandidate>, ArtworkError> {
         artwork::search_games_with_cancellation(query, key, token)
-    }
-    fn fallback(&self, query: &str, token: &Cancellation) -> Result<Vec<Artwork>, ArtworkError> {
-        artwork::search_with_cancellation(query, None, token)
     }
     fn search_grids(
         &self,
@@ -232,23 +224,6 @@ fn run_with_transport<T: Transport>(
                     operation: id,
                     result: Ok(games),
                 }),
-                Err(ArtworkError::MissingApiKey) => {
-                    let fallback = transport
-                        .fallback(query.trim(), &operation.token)
-                        .map(|items| {
-                            items
-                                .into_iter()
-                                .filter(|item| item.kind == ArtworkKind::Grid)
-                                .enumerate()
-                                .map(|(index, artwork)| Candidate { index, artwork })
-                                .collect()
-                        })
-                        .map_err(artwork_error);
-                    publish(&tx, &current, &operation, |id| Event::FallbackResults {
-                        operation: id,
-                        result: fallback,
-                    });
-                }
                 Err(error) => {
                     let result = Err(artwork_error(error));
                     publish(&tx, &current, &operation, |id| Event::Games {
@@ -562,15 +537,6 @@ mod tests {
                 name: "Game".into(),
             }])
         }
-        fn fallback(&self, _: &str, _: &Cancellation) -> Result<Vec<Artwork>, ArtworkError> {
-            Ok(vec![Artwork {
-                kind: ArtworkKind::Grid,
-                url: "https://lutris.net/covers/example.png".into(),
-                score: 0,
-                width: 600,
-                height: 900,
-            }])
-        }
         fn search_grids(
             &self,
             game_id: u64,
@@ -746,15 +712,22 @@ mod tests {
     }
 
     #[test]
-    fn missing_sgdb_key_uses_explicit_lutris_fallback() {
+    fn missing_sgdb_key_reports_error_without_fallback() {
         let dir = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
-        let (worker, events) = ArtworkManual::start_using(dir.path().join("cache"), Mock { calls });
+        let (worker, events) = ArtworkManual::start_using(
+            dir.path().join("cache"),
+            Mock {
+                calls: calls.clone(),
+            },
+        );
         let operation = worker.search("no-key".into(), None).unwrap();
         assert!(
-            matches!(events.recv().unwrap(), Event::FallbackResults { operation: result_op, result: Ok(items) }
-            if result_op == operation && items.len() == 1 && items[0].artwork.url.starts_with("https://lutris.net/"))
+            matches!(events.recv().unwrap(), Event::Games { operation: result_op, result: Err(message) }
+            if result_op == operation && message.contains("clave de SteamGridDB"))
         );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

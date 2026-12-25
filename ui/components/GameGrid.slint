@@ -23,7 +23,7 @@ export component GameGrid inherits Rectangle {
     changed games => { root.visible-range(root.first-index, root.last-index); }
     init => { root.visible-range(root.first-index, root.last-index); }
     height: 8px + max(1, ceil(root.games.length / root.columns)) * root.row-height;
-    for game[i] in root.games: GameCard {
+    for game[i] in root.games: game-card := GameCard {
         x: 4px + (root.list-view ? 0px : Math.mod(i, root.columns) * root.cell-width);
         y: 4px + floor(i / root.columns) * root.row-height;
         width: root.list-view ? parent.width - 8px : root.cover-width;

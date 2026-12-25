@@ -69,10 +69,14 @@ impl SessionWriter {
 
 fn create_segment(directory: &Path, session: &str, index: u32) -> io::Result<(PathBuf, File)> {
     let path = directory.join(format!("cervus-session-{session}-{index:06}.log"));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&path)?;
     Ok((path, file))
 }
 

@@ -13,9 +13,9 @@ mod level;
 mod manage;
 pub(crate) mod platform;
 mod redaction;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod retention;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod session;
 
 #[cfg(test)]
@@ -23,20 +23,20 @@ const MAX_LOG_BYTES: u64 = 1024 * 1024;
 static FILTER: OnceLock<
     tracing_subscriber::reload::Handle<tracing_subscriber::EnvFilter, tracing_subscriber::Registry>,
 > = OnceLock::new();
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 type ClearRequest = session::ClearRequest;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static CLEAR_REQUEST: OnceLock<ClearRequest> = OnceLock::new();
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static NON_BLOCKING: OnceLock<tracing_appender::non_blocking::NonBlocking> = OnceLock::new();
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static FLUSH_REQUEST: OnceLock<session::FlushRequest> = OnceLock::new();
 
 pub fn initialize_tracing(
 ) -> Result<tracing_appender::non_blocking::WorkerGuard, Box<dyn std::error::Error + Send + Sync>> {
     let output = tracing_output()?;
     let (writer, guard) = tracing_appender::non_blocking(output);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let _ = NON_BLOCKING.set(writer.clone());
     let filter = level::initial_filter();
     let profile =
@@ -123,7 +123,7 @@ pub fn dismiss_crash() -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn clear_logs() -> Result<(), &'static str> {
     use std::io::Write as _;
     use std::time::{Duration, Instant};
@@ -164,8 +164,11 @@ pub fn clear_logs() -> Result<(), &'static str> {
     if !cleared {
         return Err("unable to remove previous log files");
     }
-    crash::clear_pending().map_err(|_| "unable to remove crash report")?;
-    clear_legacy_logs().map_err(|_| "unable to remove legacy logs")?;
+    #[cfg(windows)]
+    {
+        crash::clear_pending().map_err(|_| "unable to remove crash report")?;
+        clear_legacy_logs().map_err(|_| "unable to remove legacy logs")?;
+    }
     Ok(())
 }
 
@@ -195,12 +198,12 @@ fn clear_legacy_logs() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn clear_logs() -> Result<(), &'static str> {
     Err("log deletion is available on Windows")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn tracing_output() -> std::io::Result<Box<dyn Write + Send>> {
     let directory = logs_directory()?;
     let request = CLEAR_REQUEST
@@ -214,14 +217,14 @@ fn tracing_output() -> std::io::Result<Box<dyn Write + Send>> {
     )?))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn logs_directory() -> std::io::Result<std::path::PathBuf> {
     let base = directories::BaseDirs::new()
         .ok_or_else(|| std::io::Error::other("local application data is unavailable"))?;
     Ok(base.data_local_dir().join("Cervus").join("logs"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn tracing_output() -> std::io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(std::io::sink()))
 }
@@ -290,7 +293,7 @@ pub fn install_panic_hook() {
                 )
             })
             .unwrap_or_else(|| "unknown".to_owned());
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let panic_record =
                 sanitized_panic_record(&info.to_string(), &location, &backtrace.to_string());
@@ -313,7 +316,7 @@ pub fn install_panic_hook() {
     }));
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn sanitized_panic_record(message: &str, location: &str, backtrace: &str) -> String {
     let profile =
         directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_string_lossy().into_owned());
@@ -324,7 +327,7 @@ fn sanitized_panic_record(message: &str, location: &str, backtrace: &str) -> Str
 }
 
 fn flush_panic_logs() {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if let Some(writer) = NON_BLOCKING.get() {
         use std::io::Write;
         use std::time::{Duration, Instant};

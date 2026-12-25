@@ -35,6 +35,20 @@ fn deeper_matching_candidates_and_size_rank_deterministically() {
 }
 
 #[test]
+fn punctuation_only_stems_do_not_outrank_a_shared_name_token() {
+    let temp = tempdir().unwrap();
+    let folder = temp.path().join("Café Racer");
+    let executable = folder.join("Café Launcher.exe");
+    write_file(&executable, 1);
+    write_file(&folder.join("---.exe"), 1);
+
+    let found = detect_executables(&folder).unwrap();
+    let best = best_candidate(&found).unwrap();
+    assert_eq!(best.candidate.path, executable);
+    assert!(best.clear_best);
+}
+
+#[test]
 fn noise_only_and_depth_four_are_not_candidates() {
     let temp = tempdir().unwrap();
     let folder = temp.path().join("Install");

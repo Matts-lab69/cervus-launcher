@@ -37,11 +37,11 @@ export component ArtworkSearchPanel inherits Rectangle {
         padding: 0px;
         spacing: 10px;
 
-        Text { text: "Buscar arte"; color: Theme.text; font-size: 1.15rem; font-weight: 700; }
+        Text { text: "Buscar arte"; color: Theme.text; font-size: 1rem * Theme.text-115; font-weight: 700; }
         Text { text: "Busca una imagen y elige manualmente el resultado que quieras usar."; color: Theme.text-muted; wrap: word-wrap; }
 
         HorizontalBox {
-            padding: 0px; spacing: 8px;
+            padding: 0px; spacing: Theme.space-2;
             TheTextInput {
                 horizontal-stretch: 1;
                 text <=> root.query;
@@ -63,12 +63,12 @@ export component ArtworkSearchPanel inherits Rectangle {
 
         if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
         if !root.has-api-key: Text {
-            text: "Sin clave de SteamGridDB se intentará buscar arte en Lutris.";
+            text: "Configura una clave de SteamGridDB para buscar imágenes.";
             color: Theme.warning; wrap: word-wrap;
         }
 
         if root.games.length > 0: VerticalBox {
-            padding: 0px; spacing: 4px;
+            padding: 0px; spacing: Theme.space-1;
             Text { text: "Elige el juego de SteamGridDB"; color: Theme.text; font-weight: 600; }
             ScrollView {
                 height: 74px;
@@ -94,10 +94,10 @@ export component ArtworkSearchPanel inherits Rectangle {
         }
 
         HorizontalBox {
-            padding: 0px; spacing: 12px; vertical-stretch: 1;
+            padding: 0px; spacing: Theme.space-3; vertical-stretch: 1;
             Rectangle {
                 horizontal-stretch: 1;
-                background: Theme.input; border-color: Theme.border; border-width: 1px;
+                background: Theme.input; border-color: Theme.accent-outline; border-width: Theme.border-width;
                 border-radius: Theme.radius-small;
                 VerticalBox {
                     x: 10px; y: 10px;
@@ -126,7 +126,7 @@ export component ArtworkSearchPanel inherits Rectangle {
                                 border-width: candidate-row.has-focus ? 2px : 0px;
                                 border-color: Theme.accent;
                             HorizontalBox {
-                                padding-left: 8px; padding-right: 8px; spacing: 8px;
+                                padding-left: Theme.space-2; padding-right: Theme.space-2; spacing: Theme.space-2;
                                 VerticalBox {
                                     horizontal-stretch: 1; alignment: center; spacing: 2px;
                                     Text { text: candidate.label; color: Theme.text; overflow: elide; }
@@ -151,7 +151,7 @@ export component ArtworkSearchPanel inherits Rectangle {
             }
             Rectangle {
                 width: 150px;
-                background: Theme.input; border-color: Theme.border; border-width: 1px;
+                background: Theme.input; border-color: Theme.accent-outline; border-width: Theme.border-width;
                 border-radius: Theme.radius-small;
                 VerticalBox {
                     x: 8px; y: 8px; width: max(0px, parent.width - 16px); height: max(0px, parent.height - 16px);
@@ -175,7 +175,7 @@ export component ArtworkSearchPanel inherits Rectangle {
         }
 
         HorizontalBox {
-            alignment: end; padding: 0px; spacing: 8px;
+            alignment: end; padding: 0px; spacing: Theme.space-2;
             StyledButton { text: "Aplicar"; accent: true; enabled: root.can-apply && !root.busy; clicked => { root.apply-requested(); } }
         }
     }

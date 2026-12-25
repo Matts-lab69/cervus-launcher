@@ -40,6 +40,21 @@ pub struct AppController {
 }
 
 impl AppController {
+    pub fn edit_field(
+        &mut self,
+        id: GameId,
+        field: crate::application::inline_edit::GameField,
+        value: crate::application::inline_edit::GameFieldValue,
+    ) -> Result<(), String> {
+        self.ensure_library()?;
+        let library = self
+            .library
+            .as_mut()
+            .ok_or_else(|| "Biblioteca no disponible".to_owned())?;
+        crate::application::inline_edit::apply(library, id, field, value)?;
+        self.persist_library()
+    }
+
     pub fn new(store: Arc<dyn LibraryStore>, launcher: Arc<dyn GameLauncher>) -> Self {
         Self::with_checkpoint_interval(store, launcher, Duration::from_secs(60))
     }
@@ -195,6 +210,20 @@ impl AppController {
             .map_err(|error| error.to_string())?;
         self.persist_library()?;
         Ok(value)
+    }
+    pub fn reset_statistics(&mut self, id: &GameId) -> Result<(), String> {
+        self.ensure_library()?;
+        if self.sessions.contains_key(id) {
+            return Err("Detén el juego antes de reiniciar sus estadísticas".into());
+        }
+        let game = self
+            .library
+            .as_mut()
+            .and_then(|library| library.find_mut(id))
+            .ok_or_else(|| "Juego no encontrado".to_owned())?;
+        game.last_played = None;
+        game.playtime_secs = 0;
+        self.persist_library()
     }
     pub fn select(&mut self, selected: Option<String>) -> Result<(), String> {
         self.ensure_config()?;

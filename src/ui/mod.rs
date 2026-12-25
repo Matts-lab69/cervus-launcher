@@ -8,6 +8,8 @@ pub mod dialogs;
 pub mod engine;
 pub mod font_preferences;
 pub mod game_form;
+pub mod inline_game_field;
+pub mod inline_name;
 pub mod media;
 pub mod media_coordinator;
 pub mod private_memory;

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 pub const FORM_PREVIEW_ID: &str = "form-preview";
 pub const FORM_ICON_PREVIEW_ID: &str = "form-icon-preview";
+pub const DETAIL_ICON_PREVIEW_ID: &str = "detail-icon-preview";
 
 /// Coordinates media on the controller worker; never opens files on the UI thread.
 pub struct MediaCoordinator {
@@ -82,26 +83,20 @@ impl MediaCoordinator {
             rejected.push(FORM_ICON_PREVIEW_ID.into());
         }
         let selected = snapshot.config.selected_game.clone();
-        let selected_has_thumbnail = snapshot
-            .library
-            .as_ref()
-            .and_then(|library| {
-                library
-                    .games
-                    .iter()
-                    .find(|game| selected.as_deref() == Some(game.id.to_string().as_str()))
-            })
-            .is_some_and(|game| {
-                game.cover
-                    .as_ref()
-                    .is_some_and(|path| SourceIdentity::read(path).is_some())
-            });
         if let Some(game) = snapshot.library.as_ref().and_then(|library| {
             library
                 .games
                 .iter()
                 .find(|game| selected.as_deref() == Some(game.id.to_string().as_str()))
         }) {
+            if !append_keys(
+                &mut keys,
+                DETAIL_ICON_PREVIEW_ID.into(),
+                game.icon.as_ref(),
+                &[288],
+            ) {
+                rejected.push(DETAIL_ICON_PREVIEW_ID.into());
+            }
             if !append_keys(
                 &mut keys,
                 game.id.to_string(),
@@ -111,8 +106,11 @@ impl MediaCoordinator {
                 rejected.push(game.id.to_string());
             }
         }
-        if let Some((start, end)) = checked_range(self.range, visible.len(), selected_has_thumbnail)
-        {
+        if let Some((start, end)) = checked_range(
+            self.range,
+            visible.len(),
+            48usize.saturating_sub(keys.len()),
+        ) {
             for game in &visible[start..end] {
                 if !append_keys(
                     &mut keys,
@@ -137,6 +135,7 @@ impl MediaCoordinator {
             if !self.submitted.contains(&key) {
                 let priority = key.id == FORM_PREVIEW_ID
                     || key.id == FORM_ICON_PREVIEW_ID
+                    || key.id == DETAIL_ICON_PREVIEW_ID
                     || self.selected.as_deref() == Some(key.id.as_str());
                 if self.worker.request(key.clone(), priority) {
                     self.submitted.insert(key);
@@ -182,17 +181,12 @@ fn append_keys(
 }
 
 /// Returns an exclusive end, bounded by the prepared-image working set.
-fn checked_range(
-    range: (i32, i32),
-    len: usize,
-    selected_has_thumbnail: bool,
-) -> Option<(usize, usize)> {
+fn checked_range(range: (i32, i32), len: usize, capacity: usize) -> Option<(usize, usize)> {
     if range.0 > range.1 || range.1 < 0 || len == 0 {
         return None;
     }
     let first = usize::try_from(range.0.max(0)).ok()?.min(len);
     let last = usize::try_from(range.1).ok()?.saturating_add(1).min(len);
-    let capacity = if selected_has_thumbnail { 47 } else { 48 };
     let last = last.min(first.saturating_add(capacity));
     (first < last).then_some((first, last))
 }
@@ -203,18 +197,19 @@ mod tests {
 
     #[test]
     fn visible_ranges_reject_inversion_and_bound_prefetch() {
-        assert_eq!(checked_range((5, 2), 10, false), None);
-        assert_eq!(checked_range((-10, -1), 10, false), None);
-        assert_eq!(checked_range((10, 11), 10, false), None);
-        assert_eq!(checked_range((0, i32::MAX), 500, false), Some((0, 48)));
-        assert_eq!(checked_range((0, i32::MAX), 500, true), Some((0, 47)));
-        assert_eq!(checked_range((-1, 5), 10, false), Some((0, 6)));
-        assert_eq!(checked_range((0, 1), 0, false), None);
+        assert_eq!(checked_range((5, 2), 10, 48), None);
+        assert_eq!(checked_range((-10, -1), 10, 48), None);
+        assert_eq!(checked_range((10, 11), 10, 48), None);
+        assert_eq!(checked_range((0, i32::MAX), 500, 48), Some((0, 48)));
+        assert_eq!(checked_range((0, i32::MAX), 500, 43), Some((0, 43)));
+        assert_eq!(checked_range((0, 1), 10, 0), None);
+        assert_eq!(checked_range((-1, 5), 10, 48), Some((0, 6)));
+        assert_eq!(checked_range((0, 1), 0, 48), None);
     }
 
     #[test]
     fn selected_thumbnail_reserves_capacity_and_range_change_advances_generation() {
-        assert_eq!(checked_range((0, i32::MAX), 500, true), Some((0, 47)));
+        assert_eq!(checked_range((0, i32::MAX), 500, 43), Some((0, 43)));
 
         let directory = tempfile::tempdir().unwrap();
         let cover = directory.path().join("cover.png");

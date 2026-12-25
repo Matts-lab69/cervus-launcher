@@ -1,17 +1,25 @@
 //! Conservative Unreal Engine scalability INI editing primitives.
 //!
-//! No paths are inferred: callers must supply the exact INI path and journal
-//! directory. No profile guarantees reduced RAM use. `game_is_running` is a
-//! required caller assertion, not process detection; callers must verify it.
+//! Production exposes pure INI merging and rejects filesystem transactions.
+//! The path-based transaction model below is only compiled for synthetic unit
+//! tests. It does not establish journal provenance or prevent directory races.
+//! No profile guarantees reduced RAM use.
 
+#[cfg(test)]
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::fs::OpenOptions;
+#[cfg(test)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
 const JOURNAL_NAME: &str = "unreal-optimizer.journal";
+#[cfg(test)]
 const BACKUP_NAME: &str = "unreal-optimizer.original";
+#[cfg(test)]
 const JOURNAL_TMP_NAME: &str = "unreal-optimizer.journal.tmp";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,6 +216,52 @@ pub enum OptimizerError {
     Recovery(String),
 }
 
+// Production has no authorized target and does not open the supplied paths.
+#[cfg(not(test))]
+fn unsupported_transaction() -> OptimizerError {
+    OptimizerError::Unsafe(
+        "Unreal Optimizer solo ofrece guía manual; no se modificarán los archivos".into(),
+    )
+}
+
+#[cfg(not(test))]
+pub fn apply(
+    _target: &Path,
+    _journal_dir: &Path,
+    _profile: ScalabilityProfile,
+    _game_is_running: bool,
+    _preserve_read_only: bool,
+) -> Result<(), OptimizerError> {
+    Err(unsupported_transaction())
+}
+
+#[cfg(not(test))]
+pub fn apply_with_read_only(
+    _target: &Path,
+    _journal_dir: &Path,
+    _profile: ScalabilityProfile,
+    _game_is_running: bool,
+    _allow_read_only_source: bool,
+    _set_read_only_after_apply: bool,
+) -> Result<(), OptimizerError> {
+    Err(unsupported_transaction())
+}
+
+#[cfg(not(test))]
+pub fn restore_profile(
+    _target: &Path,
+    _journal_dir: &Path,
+    _game_is_running: bool,
+) -> Result<(), OptimizerError> {
+    Err(unsupported_transaction())
+}
+
+#[cfg(not(test))]
+pub fn check_recovery_state(_target: &Path, _journal_dir: &Path) -> Result<(), OptimizerError> {
+    Err(unsupported_transaction())
+}
+
+#[cfg(test)]
 fn io(path: &Path, source: std::io::Error) -> OptimizerError {
     OptimizerError::Io {
         path: path.to_path_buf(),
@@ -215,13 +269,14 @@ fn io(path: &Path, source: std::io::Error) -> OptimizerError {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 #[allow(clippy::permissions_set_readonly_false)]
 fn clear_windows_readonly(permissions: &mut fs::Permissions) {
     // On Windows this clears FILE_ATTRIBUTE_READONLY; Unix modes are unaffected.
     permissions.set_readonly(false);
 }
 
+#[cfg(test)]
 fn regular_non_link(path: &Path) -> Result<(), OptimizerError> {
     let meta = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -230,9 +285,30 @@ fn regular_non_link(path: &Path) -> Result<(), OptimizerError> {
             path.display()
         )));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(OptimizerError::Unsafe(format!(
+                "{} tiene enlaces físicos",
+                path.display()
+            )));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(OptimizerError::Unsafe(format!(
+                "{} es un reparse point",
+                path.display()
+            )));
+        }
+    }
     Ok(())
 }
 
+#[cfg(test)]
 fn reject_existing_link(path: &Path) -> Result<(), OptimizerError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(OptimizerError::Unsafe(format!(
@@ -243,18 +319,20 @@ fn reject_existing_link(path: &Path) -> Result<(), OptimizerError> {
             "{} no es archivo regular",
             path.display()
         ))),
-        Ok(_) => Ok(()),
+        Ok(_) => regular_non_link(path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io(path, error)),
     }
 }
 
+#[cfg(test)]
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Installs a merged configuration, preserving a non-overwriting original
 /// backup and writing a recovery journal before touching the target.
+#[cfg(test)]
 fn apply_profile(
     target: &Path,
     journal_dir: &Path,
@@ -268,6 +346,7 @@ fn apply_profile(
     regular_non_link(target)?;
     fs::create_dir_all(journal_dir).map_err(|e| io(journal_dir, e))?;
     let journal = journal_dir.join(JOURNAL_NAME);
+    reject_existing_link(&journal)?;
     if journal.exists() {
         let (phase, recorded, before, applied, _) = read_journal(journal_dir)?;
         if recorded != target || !phase.starts_with("APPLY_") {
@@ -279,6 +358,7 @@ fn apply_profile(
         let base_bytes = if digest(&current) == before {
             current
         } else {
+            regular_non_link(&journal_dir.join(BACKUP_NAME))?;
             fs::read(journal_dir.join(BACKUP_NAME))
                 .map_err(|e| io(&journal_dir.join(BACKUP_NAME), e))?
         };
@@ -323,6 +403,10 @@ fn apply_profile(
     )?;
     write_new(&backup, &original)?;
     fs::set_permissions(&backup, original_permissions.clone()).map_err(|e| io(&backup, e))?;
+    regular_non_link(&backup)?;
+    if digest(&fs::read(&backup).map_err(|e| io(&backup, e))?) != digest(&original) {
+        return Err(OptimizerError::Recovery("backup hash mismatch".into()));
+    }
     write_new(&stage, merged.as_bytes())?;
     let staged_permissions = original_permissions.clone();
     #[cfg(windows)]
@@ -360,6 +444,7 @@ fn apply_profile(
     Ok(())
 }
 
+#[cfg(test)]
 fn target_stage(target: &Path) -> Result<PathBuf, OptimizerError> {
     let parent = target
         .parent()
@@ -371,6 +456,7 @@ fn target_stage(target: &Path) -> Result<PathBuf, OptimizerError> {
     Ok(parent.join(format!(".{name}.cervus-stage")))
 }
 
+#[cfg(test)]
 fn persist_record(
     dir: &Path,
     phase: &str,
@@ -401,6 +487,7 @@ fn persist_record(
     atomic_replace(&tmp, &path)
 }
 
+#[cfg(test)]
 fn resume_apply(
     target: &Path,
     dir: &Path,
@@ -413,6 +500,7 @@ fn resume_apply(
     regular_non_link(target)?;
     let backup_path = dir.join(BACKUP_NAME);
     let current = fs::read(target).map_err(|e| io(target, e))?;
+    reject_existing_link(&backup_path)?;
     let backup = match fs::read(&backup_path) {
         Ok(bytes) => bytes,
         Err(error)
@@ -481,6 +569,7 @@ fn resume_apply(
     finish_apply_permissions(target, dir, readonly)
 }
 
+#[cfg(test)]
 fn finish_apply_permissions(
     target: &Path,
     dir: &Path,
@@ -506,6 +595,7 @@ fn finish_apply_permissions(
     fs::set_permissions(target, permissions).map_err(|e| io(target, e))
 }
 
+#[cfg(test)]
 pub fn apply(
     target: &Path,
     journal_dir: &Path,
@@ -525,6 +615,7 @@ pub fn apply(
 /// Applies a profile and, only when opted in, marks the resulting INI read-only.
 /// The journal backup retains original permissions, so restore removes this
 /// optimizer-applied attribute and restores the original permission set.
+#[cfg(test)]
 pub fn apply_with_read_only(
     target: &Path,
     journal_dir: &Path,
@@ -541,6 +632,7 @@ pub fn apply_with_read_only(
         allow_read_only_source,
     )?;
     if set_read_only_after_apply {
+        regular_non_link(target)?;
         let mut permissions = fs::metadata(target)
             .map_err(|e| io(target, e))?
             .permissions();
@@ -550,6 +642,7 @@ pub fn apply_with_read_only(
     Ok(())
 }
 
+#[cfg(test)]
 fn atomic_replace(source: &Path, destination: &Path) -> Result<(), OptimizerError> {
     regular_non_link(source)?;
     reject_existing_link(destination)?;
@@ -606,7 +699,7 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<(), OptimizerErro
     }
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(test)]
 fn replace_non_windows(
     source: &Path,
     destination: &Path,
@@ -620,6 +713,7 @@ fn replace_non_windows(
     fs::rename(source, destination).map_err(|e| io(destination, e))
 }
 
+#[cfg(test)]
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OptimizerError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -635,6 +729,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OptimizerError> {
 }
 
 /// Restores only when the current bytes still match the hash recorded as applied.
+#[cfg(test)]
 fn restore(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
     let (phase, recorded_target, before, applied, readonly) = read_journal(journal_dir)?;
     if recorded_target != target {
@@ -677,7 +772,12 @@ fn restore(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
             "restore stage hash mismatch".into(),
         ));
     }
-    if digest(&fs::read(target).map_err(|e| io(target, e))?) == applied {
+    regular_non_link(target)?;
+    let revalidated = digest(&fs::read(target).map_err(|e| io(target, e))?);
+    if revalidated != applied && !(phase == "RESTORE_PREPARED" && revalidated == before) {
+        return Err(OptimizerError::Recovery("cambio externo".into()));
+    }
+    if revalidated == applied {
         #[cfg(windows)]
         {
             let previous = fs::metadata(target)
@@ -732,7 +832,7 @@ fn restore(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
     Ok(())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn restore_replace_transaction<A>(
     previous_attributes: A,
     clear_blocking_attribute: impl FnOnce() -> Result<(), OptimizerError>,
@@ -749,6 +849,7 @@ fn restore_replace_transaction<A>(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn restore_profile(
     target: &Path,
     journal_dir: &Path,
@@ -761,6 +862,7 @@ pub fn restore_profile(
 }
 
 /// Leaves the journal and backup in place for explicit inspection/retry.
+#[cfg(test)]
 pub fn check_recovery_state(target: &Path, journal_dir: &Path) -> Result<(), OptimizerError> {
     let (_, recorded_target, before, applied, _) = read_journal(journal_dir)?;
     if recorded_target != target {
@@ -771,6 +873,7 @@ pub fn check_recovery_state(target: &Path, journal_dir: &Path) -> Result<(), Opt
     regular_non_link(target)?;
     let current = fs::read(target).map_err(|e| io(target, e))?;
     let backup_path = journal_dir.join(BACKUP_NAME);
+    regular_non_link(&backup_path)?;
     let original = fs::read(&backup_path).map_err(|e| io(&backup_path, e))?;
     if digest(&original) != before {
         return Err(OptimizerError::Recovery(
@@ -788,6 +891,7 @@ pub fn check_recovery_state(target: &Path, journal_dir: &Path) -> Result<(), Opt
     ))
 }
 
+#[cfg(test)]
 fn read_journal(dir: &Path) -> Result<(String, PathBuf, String, String, bool), OptimizerError> {
     let path = dir.join(JOURNAL_NAME);
     regular_non_link(&path)?;
@@ -846,9 +950,7 @@ mod tests {
         let result = merge_scalability_ini(input, ScalabilityProfile::LOW).unwrap();
         assert_eq!(
             result,
-            format!(
-                "; keep\n[ScalabilityGroups]\nsg.ViewDistanceQuality=0\nOther=ok\nsg.ResolutionQuality=70\nsg.AntiAliasingQuality=0\nsg.PostProcessQuality=0\nsg.ShadowQuality=0\nsg.TextureQuality=0\nsg.EffectsQuality=0\n\n[Other]\nx=y\n"
-            )
+            "; keep\n[ScalabilityGroups]\nsg.ViewDistanceQuality=0\nOther=ok\nsg.ResolutionQuality=70\nsg.AntiAliasingQuality=0\nsg.PostProcessQuality=0\nsg.ShadowQuality=0\nsg.TextureQuality=0\nsg.EffectsQuality=0\n\n[Other]\nx=y\n"
         );
         assert!(merge_scalability_ini(
             input,
@@ -1283,5 +1385,26 @@ mod tests {
         symlink(&linked, target_stage(&target).unwrap()).unwrap();
         assert!(apply(&target, &state, ScalabilityProfile::LOW, false, false).is_err());
         assert_eq!(fs::read(linked).unwrap(), b"untouched");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_target_and_backup_are_rejected() {
+        let dir = fixture();
+        let target = dir.path().join("Game.ini");
+        let state = dir.path().join("state");
+        let alias = dir.path().join("alias");
+        fs::write(&target, b"original").unwrap();
+        fs::hard_link(&target, &alias).unwrap();
+        assert!(apply(&target, &state, ScalabilityProfile::LOW, false, false).is_err());
+        assert_eq!(fs::read(&alias).unwrap(), b"original");
+        fs::remove_file(&alias).unwrap();
+        apply(&target, &state, ScalabilityProfile::LOW, false, false).unwrap();
+        let backup = state.join(BACKUP_NAME);
+        fs::hard_link(&backup, &alias).unwrap();
+        let applied = fs::read(&target).unwrap();
+        assert!(restore_profile(&target, &state, false).is_err());
+        assert!(check_recovery_state(&target, &state).is_err());
+        assert_eq!(fs::read(&target).unwrap(), applied);
     }
 }

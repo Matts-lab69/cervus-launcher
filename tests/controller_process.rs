@@ -77,8 +77,11 @@ fn launch_is_unique_and_stop_handles_real_child() {
 fn natural_exit_accounts_monotonic_runtime() {
     let (mut controller, id) = controller("sleep 1");
     controller.launch(&id).unwrap();
-    std::thread::sleep(Duration::from_millis(1100));
-    controller.tick();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !controller.snapshot().running.is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        controller.tick();
+    }
     assert!(controller.snapshot().running.is_empty());
     assert!(
         controller

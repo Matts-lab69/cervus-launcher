@@ -10,7 +10,6 @@ pub enum DialogPurpose {
     Cover,
     Icon,
     LibraryFolder,
-    UnrealConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,9 +89,6 @@ fn run_dialog(purpose: DialogPurpose, title: &str) -> Option<PathBuf> {
                 crate::ui::copy::IMAGES_FILTER,
                 &["png", "jpg", "jpeg", "ico"],
             )
-            .pick_file(),
-        DialogPurpose::UnrealConfig => dialog
-            .add_filter("GameUserSettings.ini", &["ini"])
             .pick_file(),
     }
 }
