@@ -271,9 +271,21 @@ fn compact_scaled_detail_header_actions_fit_with_expanded_sidebar() {
 
 #[test]
 fn edit_details_button_is_fully_visible_above_settings_bar_after_scrolling() {
+    assert_edit_details_reachable(None);
+}
+
+#[test]
+fn edit_details_remains_reachable_with_ubuntu_font_metrics() {
+    assert_edit_details_reachable(Some("Liberation Sans"));
+}
+
+fn assert_edit_details_reachable(font: Option<&str>) {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = MainWindow::new().unwrap();
+    if let Some(font) = font {
+        ui.set_ui_font_family(font.into());
+    }
     let game = fixture_game();
     ui.set_games(ModelRc::new(VecModel::from(vec![game.clone()])));
     ui.set_detail(game.clone());
@@ -289,21 +301,26 @@ fn edit_details_button_is_fully_visible_above_settings_bar_after_scrolling() {
     let scroll_pos = scroll.absolute_position();
     let scroll_size = scroll.size();
     let mut fully_visible = false;
-    for _ in 0..20 {
+    // Scroll in realistic increments. A synthetic 500px jump can skip past
+    // the button entirely when font metrics change its position.
+    for _ in 0..60 {
         window
             .window()
             .dispatch_event(WindowEvent::PointerScrolled {
                 position: LogicalPosition::new(
-                    scroll_pos.x + scroll_size.width / 2.0,
+                    scroll_pos.x + 3.0, // gutter outside nested notes editor
                     scroll_pos.y + scroll_size.height / 2.0,
                 ),
                 delta_x: 0.0,
-                delta_y: -500.0,
+                delta_y: -48.0,
             });
         slint::platform::update_timers_and_animations();
-        let edit = ElementHandle::find_by_accessible_label(&ui, "Editar detalles…")
-            .next()
-            .expect("edit details action exists while scrolling");
+        let Some(edit) = ElementHandle::find_by_accessible_label(&ui, "Editar detalles…").next()
+        else {
+            // The accessible tree excludes controls still clipped outside
+            // the viewport. Continue scrolling and require a visible one.
+            continue;
+        };
         let edit_pos = edit.absolute_position();
         let edit_size = edit.size();
         let viewport_top = scroll.absolute_position().y;
@@ -325,7 +342,7 @@ fn edit_details_button_is_fully_visible_above_settings_bar_after_scrolling() {
     }
     assert!(
         fully_visible,
-        "Editar detalles must be reachable fully visible above the fixed bar"
+        "Editar detalles must be reachable fully visible above the fixed bar (font: {font:?})"
     );
     let edit = ElementHandle::find_by_accessible_label(&ui, "Editar detalles…")
         .next()
@@ -347,6 +364,19 @@ fn edit_details_button_is_fully_visible_above_settings_bar_after_scrolling() {
         edit_pos.y + edit_size.height <= bar_top + 1.0,
         "Editar detalles must not be covered by settings-icon-bar: button_bottom={}, bar_top={bar_top}",
         edit_pos.y + edit_size.height
+    );
+    let action = Rc::new(RefCell::new(Vec::new()));
+    let observed = action.clone();
+    ui.on_action(move |name, id| {
+        observed
+            .borrow_mut()
+            .push((name.to_string(), id.to_string()))
+    });
+    click(&window, &edit);
+    assert_eq!(
+        action.borrow().as_slice(),
+        &[("edit".to_string(), "layout-fixture".to_string())],
+        "the fully visible control must be clickable"
     );
 }
 

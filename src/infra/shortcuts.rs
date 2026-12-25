@@ -656,6 +656,7 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -672,7 +673,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     struct CountingCreator(Arc<AtomicUsize>);
+    #[cfg(unix)]
     impl LinkCreator for CountingCreator {
         fn write(&self, path: &Path, request: &ShortcutRequest) -> Result<(), ShortcutError> {
             self.0.fetch_add(1, Ordering::SeqCst);
@@ -680,6 +683,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn request_for(game_path: PathBuf) -> ShortcutRequest {
         ShortcutRequest {
             name: "Game".into(),
