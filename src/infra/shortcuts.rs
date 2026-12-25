@@ -497,7 +497,7 @@ mod windows {
         if fingerprint(&bytes) != expected {
             return Ok(false);
         }
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
         let ok = unsafe {
             SetFileInformationByHandle(
                 file.as_raw_handle() as HANDLE,

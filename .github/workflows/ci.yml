@@ -11,6 +11,13 @@ jobs:
   checks:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Slint integration tests link many large binaries. Bound concurrent
+    # links and omit debug symbols to avoid exhausting hosted runner resources.
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +35,11 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
+      - name: Diagnose runner storage after failure
+        if: failure() && runner.os == 'Linux'
+        run: |
+          df -h .
+          du -sh target || true
 
   windows-release:
     name: Windows x64 MSVC release
